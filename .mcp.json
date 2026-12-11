@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "skillsearch": {
+      "command": "node",
+      "args": [
+        "./mcp/server.mjs"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "HOME",
+        "USERPROFILE",
+        "PATH",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "SKILLSEARCH_UPDATE_REPO"
+      ]
+    }
+  }
+}

@@ -2,11 +2,31 @@
   "name": "skillsearch",
   "displayName": "SkillSearch",
   "version": "0.1.0",
+  "updateRepo": "congge114/skillsearch",
   "description": "Search GitHub for Antigravity and Agent skills (SKILL.md), preview repository file trees and source files in an embedded side panel, and hand off installation to the agent.",
   "logo": "assets/logo.svg",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
   "suggestedPrompts": [
     "帮我在 GitHub 上找一个前端 UI 设计或动效相关的 Skill",
     "搜索 GitHub 上热门的自动化测试与代码审查 Skill 并打开预览面板",
     "查找适用于当前项目技术栈的 Agent Skill"
-  ]
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "SkillSearch",
+        "logo": "./assets/logo.svg",
+        "composerIcon": "./assets/logo.svg",
+        "defaultPrompt": [
+          "帮我在 GitHub 上找一个前端 UI 设计或动效相关的 Skill",
+          "搜索 GitHub 上热门的自动化测试与代码审查 Skill 并打开预览面板",
+          "查找适用于当前项目技术栈的 Agent Skill"
+        ]
+      },
+      "auth": {
+        "type": "none"
+      }
+    }
+  }
 }

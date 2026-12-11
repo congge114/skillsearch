@@ -17,8 +17,13 @@
     "display_name": "SkillSearch",
     "views": [
       {
-        "path": "/",
+        "path": "/pane",
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "SkillSearch"
+      },
+      {
+        "path": "/global",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR",
         "title": "SkillSearch"
       }
     ]

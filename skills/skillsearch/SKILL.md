@@ -1,15 +1,16 @@
 ---
 name: skillsearch
-description: Search GitHub for Antigravity and Agent Skills (SKILL.md), inspect repository file trees and skill source code, open the embedded SkillSearch side panel, and safely review/install a selected skill on user confirmation. Activate when the user asks to find, search, discover, or install a skill from GitHub (e.g. "帮我找一个...的 skill", "GitHub 搜 skill", "find a skill on GitHub", "审查并安装这个 GitHub Skill").
+description: Search GitHub for Antigravity, Codex, and Claude Agent Skills (SKILL.md), inspect repository file trees and security summaries, open the embedded SkillSearch panel, check for SkillSearch updates, and safely review/install a selected skill on user confirmation. Activate when the user asks to find, search, discover, or install a skill from GitHub (e.g. "帮我找一个...的 skill", "GitHub 搜 skill", "find a skill on GitHub", "审查并安装这个 GitHub Skill").
 ---
 
 # SkillSearch — GitHub Skill Discovery & Inspection
 
-Use this skill whenever the user wants to find a Skill (`SKILL.md`) on GitHub, compare candidate skill repositories, inspect a GitHub skill's contents, or review and install a skill handed off from the SkillSearch side panel.
+Use this skill whenever the user wants to find a Skill (`SKILL.md`) on GitHub, compare candidate skill repositories, inspect a GitHub skill's contents, or review and install a skill handed off from the SkillSearch UI panel (in Antigravity, Codex Desktop, or Claude).
 
-## Bundled CLI
+## Tooling (MCP Tools or Bundled CLI)
 
-Locate the plugin CLI at `~/.gemini/config/plugins/skillsearch/scripts/cli.mjs` (or `./scripts/cli.mjs` when inside the `skillsearch` repository itself). It automatically reuses the user's saved SkillSearch token, `GITHUB_TOKEN`, or local `gh` CLI login, falling back to anonymous search when unauthenticated.
+- **When SkillSearch MCP tools are available** (Codex / Claude): prefer calling `skillsearch_open` (opens the interactive sidebar/panel UI), `skillsearch_search`, `skillsearch_repo`, `skillsearch_file`, and `skillsearch_installed`.
+- **Otherwise use the bundled CLI**: locate it at `~/.gemini/config/plugins/skillsearch/scripts/cli.mjs`, `~/.codex/plugins/local/skillsearch-marketplace/plugins/skillsearch/scripts/cli.mjs`, `~/.claude/plugins/skillsearch/scripts/cli.mjs`, or `./scripts/cli.mjs` inside the repository. It automatically reuses the saved SkillSearch token, `GITHUB_TOKEN`, or local `gh` CLI login, falling back to anonymous search when unauthenticated.
 
 ### 1. Search GitHub for Skills
 
@@ -24,21 +25,19 @@ node ~/.gemini/config/plugins/skillsearch/scripts/cli.mjs search "<english keywo
 node ~/.gemini/config/plugins/skillsearch/scripts/cli.mjs inspect <owner>/<repo> --json
 ```
 
-### 2. Present Results & Surface the Side Panel Pill
+### 2. Present Results & Surface the Side Panel
 
 Summarize the top 3–5 verified skills concisely (repo link, star count, exact `SKILL.md` path, what the skill actually provides, and whether it bundles executable scripts).
 
-If the `skillsearch` plugin is installed and enabled, include a single clickable pill so the user can browse the full file tree and source preview visually inside Antigravity's right auxiliary pane:
-
-```markdown
-[SkillSearch](sidecar://skillsearch/explorer/)
-```
-
-Only emit the pill once per relevant turn and never emit it if the plugin is disabled.
+- **In Antigravity**: if the `skillsearch` plugin is installed and enabled, include a single clickable pill once per relevant turn:
+  ```markdown
+  [SkillSearch](sidecar://skillsearch/explorer/pane)
+  ```
+- **In Codex / Claude**: invoke `skillsearch_open` with optional `{ query, category }` when interactive browsing is helpful.
 
 ### 3. Review & Install a Selected Skill (Only After Explicit User Confirmation)
 
-When the user asks to review or install a specific GitHub skill (including handoff prompts sent from the SkillSearch side panel):
+When the user asks to review or install a specific GitHub skill (including handoff prompts sent from the SkillSearch UI):
 
 1. Inspect the repository tree and read `SKILL.md` (plus any scripts in `scripts/`):
    ```bash
@@ -46,10 +45,13 @@ When the user asks to review or install a specific GitHub skill (including hando
    node ~/.gemini/config/plugins/skillsearch/scripts/cli.mjs read <owner>/<repo> <skill-file-path>
    ```
 2. Report a brief safety check:
-   - What the skill instructs the agent to do.
-   - Whether the skill directory contains executable scripts (`scripts/`), hooks, or external network calls, and flag anything suspicious.
-3. Ask the user to confirm the installation scope before writing files (unless they already specified it):
-   - **Global (all projects)**: `~/.gemini/config/skills/<skill-name>/`
-   - **Current workspace only**: `.agents/skills/<skill-name>/`
-4. After confirmation, download ONLY the verified skill directory files (e.g., via `git clone --depth 1 --filter=blob:none --sparse` into a temp dir and copying the validated skill folder, or fetching each file in the skill's tree via `scripts/cli.mjs read`) into the target directory, never overwriting existing unrelated skills without asking.
-5. Verify that `SKILL.md` is present at the destination path and inform the user that Antigravity will pick up the new skill on the next turn.
+   - Confirm whether a standard `SKILL.md` actually exists (if not, warn and stop unless the user explicitly asks to adapt it).
+   - Summarize what the skill instructs the agent to do.
+   - Highlight executable scripts (`scripts/`, `.sh`, `.py`, `.mjs`), hooks, or external network calls, and flag anything suspicious.
+3. Ask the user to confirm the installation scope before writing files (unless already specified):
+   - **Global (Antigravity)**: `~/.gemini/config/skills/<skill-name>/`
+   - **Global (Codex)**: `~/.codex/skills/<skill-name>/`
+   - **Global (Claude)**: `~/.claude/skills/<skill-name>/`
+   - **Current workspace (shared)**: `.agents/skills/<skill-name>/`
+4. After confirmation, copy ONLY the verified skill directory files into the target directory, never overwriting existing unrelated skills without asking.
+5. Verify `SKILL.md` exists at the destination path and inform the user that the agent will pick up the new skill on the next turn.

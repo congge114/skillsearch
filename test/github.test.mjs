@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { scanInstalledSkills } from '../lib/installed-skills.mjs';
 import { test } from 'node:test';
-import { buildFileTree, extractSkillDirs, parseSkillFrontmatter } from '../lib/frontmatter.mjs';
+import { analyzeSkillStructure, buildFileTree, extractSkillDirs, parseSkillFrontmatter } from '../lib/frontmatter.mjs';
 import { createGitHubClient, validateOwnerRepo, validateRepoPath } from '../lib/github.mjs';
 import { createTokenStore, maskToken, resolveDataDir } from '../lib/token-store.mjs';
 import { startStandaloneServer } from '../sidecars/explorer/main.mjs';
@@ -226,16 +228,31 @@ test('serves standalone HTTP routes and verifies settings before persisting them
       assert.fail(pathname);
     },
   });
-  const server = await startStandaloneServer({ githubClient, port: 0 });
+  const localSkill = join(dataDir, '.agents/skills/http-test');
+  mkdirSync(localSkill, { recursive: true });
+  writeFileSync(join(localSkill, 'SKILL.md'), '# Example');
+  const server = await startStandaloneServer({ githubClient, port: 0, env: { HOME: dataDir } });
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
   assert.equal(server.address().address, '127.0.0.1');
   const request = (path, options) => fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
   const save = token => request('/api/settings', { method: 'POST', body: JSON.stringify({ token }) });
 
-  const index = await request('/');
-  assert.ok(index.status === 200 || index.status === 404);
-  assert.match(index.headers.get('content-security-policy'), /script-src 'self'/);
-  await index.text();
+  for (const route of ['/', '/pane', '/global']) {
+    const page = await request(route);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
+    const html = await page.text();
+    assert.doesNotMatch(html, /type="module"/);
+    assert.match(html, /<script src="\/markdown\.js"><\/script>/);
+    assert.match(html, /<script src="\/app\.js"><\/script>/);
+  }
+  const appScript = await request('/app.js');
+  assert.equal(appScript.status, 200);
+  assert.match(appScript.headers.get('content-type'), /javascript/);
+  assert.doesNotMatch(await appScript.text(), /^\s*import\s/m);
+  const mdScript = await request('/markdown.js');
+  assert.equal(mdScript.status, 200);
+  assert.doesNotMatch(await mdScript.text(), /^\s*export\s/m);
   const preload = await request('/preload.js');
   assert.match(await preload.text(), /standalone: true/);
   const logo = await request('/logo.svg');
@@ -245,6 +262,12 @@ test('serves standalone HTTP routes and verifies settings before persisting them
   assert.equal((await (await request('/api/search?q=skills')).json()).items[0].fullName, 'example/skills');
   assert.deepEqual((await (await request('/api/repo?owner=example&repo=skills')).json()).skills, []);
   assert.equal((await (await request('/api/file?owner=example&repo=skills&path=SKILL.md')).json()).content, '# Example');
+
+  for (const params of [{ workspace: dataDir }, { workspaceUris: JSON.stringify([pathToFileURL(dataDir).href]) }]) {
+    const response = await request('/api/installed?' + new URLSearchParams(params));
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).byName['http-test'], ['workspace']);
+  }
 
   const invalidPath = await request('/api/file?owner=example&repo=skills&path=..%2Fsecret');
   assert.equal(invalidPath.status, 400);
@@ -263,4 +286,79 @@ test('serves standalone HTTP routes and verifies settings before persisting them
   const wrongMethod = await request('/api/settings');
   assert.equal(wrongMethod.status, 405);
   await wrongMethod.text();
+});
+
+test('summarizes only blobs within the selected skill directory', () => {
+  const files = ['scripts/run', 'docs/start.md', 'assets/icon.png', 'hooks.json', 'build.PY']
+    .map(path => ({ path: 'kit/' + path, type: 'blob' }));
+  files.push({ path: 'kits/run.sh', type: 'blob' }, { path: 'kit/dir.js', type: 'tree' });
+  assert.deepEqual(analyzeSkillStructure(files, 'kit'), {
+    fileCount: 5, scriptCount: 2, scriptExts: ['py'], scriptFiles: ['scripts/run', 'build.PY'],
+    hasScripts: true, hasReferences: true, hasAssets: true, hasHooks: true,
+  });
+});
+
+test('indexes installed skills by directory and frontmatter name across scopes', async t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'installed skills-'));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const globalDir = join(workspace, 'global');
+  for (const root of [globalDir, join(workspace, '.agents/skills'), join(workspace, '.agent/skills')]) {
+    const dir = join(root, 'Example');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'skill.md'), '---\nname: Shared\n---\n');
+  }
+  const result = await scanInstalledSkills({ globalDir, workspaceUris: ['file:///%ZZ', pathToFileURL(workspace).href] });
+  assert.equal(result.skills.length, 3);
+  assert.deepEqual(result.byName, { shared: ['global', 'workspace'], example: ['global', 'workspace'] });
+});
+
+test('buffers hybrid overflow, deduplicates subsequent rounds and replays pages', async () => {
+  const calls = [];
+  const client = createGitHubClient({
+    env: { GH_TOKEN: 'token' },
+    fetchImpl: async input => {
+      const url = new URL(input);
+      const page = Number(url.searchParams.get('page'));
+      if (url.pathname.startsWith('/repos/')) return apiResponse(repo(url.pathname.slice(7)));
+      calls.push([url.pathname, page]);
+      if (url.pathname === '/search/repositories') {
+        return apiResponse({ total_count: 3, items: (page === 1 ? ['a', 'b'] : ['C']).map(n => repo('org/' + n)) });
+      }
+      return apiResponse({ total_count: 2, items: ['c', 'd'].map(n => ({ repository: repo('org/' + n), path: 'SKILL.md' })) });
+    },
+  });
+  const search = page => client.searchSkills({ page, perPage: 2 });
+  const [first, second] = await Promise.all([search(1), search(2)]);
+  assert.equal(calls.length, 2);
+  assert.deepEqual([...first.items, ...second.items].map(item => item.repo).sort(), ['a', 'b', 'c', 'd']);
+  assert.deepEqual([first.repoTotalCount, first.codeTotalCount, first.shownCount, second.shownCount], [3, 2, 2, 4]);
+  const last = await search(3);
+  assert.deepEqual(last.items, []);
+  assert.equal(last.hasMore, false);
+  assert.deepEqual(await search(2), second);
+  assert.equal(calls.length, 3);
+});
+
+test('prioritizes the preferred skill and embeds its full initial file', async () => {
+  const calls = [];
+  const client = createGitHubClient({
+    env: {}, execGhImpl: noGh,
+    fetchImpl: async input => {
+      const { pathname } = new URL(input);
+      if (pathname === '/repos/org/kit') return apiResponse(repo('org/kit'));
+      if (pathname.includes('/git/trees/')) return apiResponse({ tree:
+        ['a', 'b', 'c', 'd', 'e'].map(n => ({ path: n + '/SKILL.md', type: 'blob' }))
+          .concat({ path: 'e/run.sh', type: 'blob' }),
+      });
+      calls.push(pathname);
+      return apiResponse(gitFile('---\nname: Test\n---\n# Read'));
+    },
+  });
+  await assert.rejects(client.inspectRepo('org', 'kit', { preferredPath: '../x' }), { status: 400 });
+  const result = await client.inspectRepo('org', 'kit', { preferredPath: 'e/SKILL.md' });
+  assert.equal(calls.length, 4);
+  assert.equal(result.initialFile.path, 'e/SKILL.md');
+  assert.equal(result.initialFile.body, '# Read');
+  assert.equal(result.skills.find(skill => skill.skillDir === 'e').summary.scriptCount, 1);
+  assert.equal(result.repoSummary.fileCount, 6);
 });

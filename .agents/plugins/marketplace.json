@@ -1,0 +1,20 @@
+{
+  "name": "skillsearch-local",
+  "interface": {
+    "displayName": "SkillSearch Local"
+  },
+  "plugins": [
+    {
+      "name": "skillsearch",
+      "source": {
+        "source": "local",
+        "path": "./plugins/skillsearch"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

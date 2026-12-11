@@ -2,23 +2,36 @@ import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createGitHubClient } from '../../lib/github.mjs';
-import { createTokenStore, resolveDataDir } from '../../lib/token-store.mjs';
+import { createSkillSearchService } from '../../lib/service.mjs';
 
 const csp = "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'none'; child-src 'none'";
+const indexPage = ['./public/index.html', 'text/html; charset=utf-8'];
+const htmlPages = new Set(['/', '/pane', '/global']);
 const assets = new Map([
-  ['/', ['./public/index.html', 'text/html; charset=utf-8']],
+  ['/', indexPage],
+  ['/pane', indexPage],
+  ['/global', indexPage],
   ['/styles.css', ['./public/styles.css', 'text/css; charset=utf-8']],
-  ['/app.js', ['./public/app.js', 'text/javascript; charset=utf-8']],
-  ['/markdown.js', ['./public/markdown.js', 'text/javascript; charset=utf-8']],
+  ['/app.js', ['./public/app.js', 'application/javascript; charset=utf-8']],
+  ['/markdown.js', ['./public/markdown.js', 'application/javascript; charset=utf-8']],
   ['/logo.svg', ['../../assets/logo.svg', 'image/svg+xml']],
 ]);
 const apiRoutes = new Map([
+  ['/api/installed', 'GET'],
+  ['/api/installed/inspect', 'GET'],
+  ['/api/installed/file', 'GET'],
   ['/api/status', 'GET'],
   ['/api/search', 'GET'],
   ['/api/repo', 'GET'],
   ['/api/file', 'GET'],
   ['/api/settings', 'POST'],
+  ['/api/update/status', 'GET'],
+  ['/api/update/check', 'POST'],
+  ['/api/update/config', 'POST'],
+  ['/api/update/install', 'POST'],
+  ['/api/ai/status', 'GET'],
+  ['/api/ai/config', 'POST'],
+  ['/api/ai/summarize', 'POST'],
 ]);
 const preload = `window.sidecar = {
   conversationId: '',
@@ -41,33 +54,16 @@ function fromError(error) {
   return errorResult(500, 'INTERNAL_ERROR', 'Internal server error.');
 }
 
-export function createServerHandlers({
-  env = process.env,
-  standalone = false,
-  tokenStore = createTokenStore({ dataDir: resolveDataDir(env) }),
-  githubClient = createGitHubClient({ tokenStore, env }),
-} = {}) {
-  const version = env.SKILLSEARCH_VERSION || '0.1.0';
-  const handlers = {
-    '/api/status': async data => ({
-      ...(await githubClient.getStatus({
-        verifyUser: data.verifyUser === true || data.verifyUser === 'true' || data.verifyUser === '1',
-      })),
-      version,
-      standalone,
-    }),
-    '/api/search': data => githubClient.searchSkills({
-      ...data,
-      query: data.query ?? data.q ?? '',
-    }),
-    '/api/repo': data => githubClient.inspectRepo(data.owner, data.repo, { ref: data.ref }),
-    '/api/file': data => githubClient.readRepoFile(data.owner, data.repo, data.path, { ref: data.ref }),
-    '/api/settings': data => githubClient.verifyAndSaveToken(data.token),
-  };
+export function createServerHandlers(options = {}) {
+  const { actions } = createSkillSearchService(options);
+  const handlers = new Map();
+  for (const path of apiRoutes.keys()) {
+    handlers.set(path, actions[path.slice('/api/'.length).replaceAll('/', '_')]);
+  }
 
   async function api(path, data = {}) {
     try {
-      return { status: 200, body: await handlers[path](data) };
+      return { status: 200, body: await handlers.get(path)(data) };
     } catch (error) {
       return fromError(error);
     }
@@ -75,12 +71,14 @@ export function createServerHandlers({
 
   async function page(path) {
     const [relativePath, contentType] = assets.get(path);
-    const headers = path === '/' ? { 'Content-Security-Policy': csp } : {};
+    const headers = htmlPages.has(path) ? { 'Content-Security-Policy': csp } : {};
     try {
       return { status: 200, body: await readFile(new URL(relativePath, import.meta.url), 'utf8'), contentType, headers };
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      return { ...errorResult(404, 'NOT_FOUND', 'Asset not found.'), headers };
+      if (error.code === 'ENOENT') {
+        return { ...errorResult(404, 'NOT_FOUND', 'Asset not found.'), headers };
+      }
+      return { ...fromError(error), headers };
     }
   }
 
@@ -107,7 +105,8 @@ async function readSettings(request) {
     chunks.push(chunk);
   }
   try {
-    const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const raw = Buffer.concat(chunks).toString('utf8').trim();
+    const data = raw ? JSON.parse(raw) : {};
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new TypeError();
     return { data };
   } catch {
@@ -172,14 +171,34 @@ async function startSidecar() {
   }
 
   for (const path of assets.keys()) {
-    app.page(path, async () => toResponse(await handlers.page(path)));
+    const serveAsset = async () => {
+      const started = Date.now();
+      const result = await handlers.page(path);
+      if (htmlPages.has(path) || result.status !== 200) {
+        console.log(`[skillsearch] GET ${path} -> ${result.status} (${Date.now() - started}ms)`);
+      }
+      return toResponse(result);
+    };
+    if (htmlPages.has(path)) {
+      app.page(path, serveAsset);
+    } else {
+      app.api(path, serveAsset, 'GET');
+    }
   }
   for (const [path, method] of apiRoutes) {
     app.api(path, async data => {
+      const started = Date.now();
       const result = await handlers.api(path, data);
+      const elapsed = Date.now() - started;
+      if (result.status !== 200) {
+        console.error(`[skillsearch] ${method} ${path} -> ${result.status} ${result.body?.code || ''} (${elapsed}ms): ${result.body?.error || ''}`);
+      } else {
+        console.log(`[skillsearch] ${method} ${path} -> 200 (${elapsed}ms)`);
+      }
       return result.status === 200 ? result.body : toResponse(result);
     }, method);
   }
+  console.log(`[skillsearch] starting sidecar (node ${process.version})`);
   await app.run();
 }
 

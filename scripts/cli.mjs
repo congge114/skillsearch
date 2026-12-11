@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { createGitHubClient } from '../lib/github.mjs';
-import { createTokenStore, resolveDataDir } from '../lib/token-store.mjs';
+import { createSkillSearchService } from '../lib/service.mjs';
 
 function parseArgs(argv) {
   const positional = [];
@@ -36,8 +35,10 @@ function printHelp() {
   console.log(`Usage:
   node scripts/cli.mjs status [--json]
   node scripts/cli.mjs search "<query>" [--category all|frontend|backend|testing|devops|ai|collections] [--sort relevance|stars|updated] [--limit 8] [--json]
-  node scripts/cli.mjs inspect <owner/repo> [--ref <branch>] [--json]
-  node scripts/cli.mjs read <owner/repo> <path> [--ref <branch>] [--json]`);
+  node scripts/cli.mjs inspect <owner/repo> [--ref <branch>] [--preferred <path>] [--json]
+  node scripts/cli.mjs read <owner/repo> <path> [--ref <branch>] [--json]
+  node scripts/cli.mjs update check [--repo <owner/repo>] [--json]
+  node scripts/cli.mjs update install [--repo <owner/repo>] [--json]`);
 }
 
 async function main() {
@@ -48,11 +49,10 @@ async function main() {
     return;
   }
 
-  const tokenStore = createTokenStore({ dataDir: resolveDataDir() });
-  const client = createGitHubClient({ tokenStore });
+  const { actions, ghClient } = createSkillSearchService();
 
   if (command === 'status') {
-    const status = await client.getStatus({ verifyUser: true });
+    const status = await ghClient.getStatus({ verifyUser: true });
     if (flags.json) {
       console.log(JSON.stringify(status, null, 2));
       return;
@@ -66,18 +66,22 @@ async function main() {
 
   if (command === 'search') {
     const query = positional.slice(1).join(' ');
-    const res = await client.searchSkills({
+    const res = await actions.search({
       query,
       category: flags.category || 'all',
       sort: flags.sort || 'relevance',
       page: Number(flags.page || 1),
       perPage: Number(flags.limit || 8),
+      noTranslate: Boolean(flags.raw),
     });
     if (flags.json) {
       console.log(JSON.stringify(res, null, 2));
       return;
     }
-    console.log(`Mode: ${res.searchMode} | Total: ~${res.totalCount}`);
+    console.log(`Mode: ${res.searchMode} | Shown: ${res.shownCount ?? res.items.length} | Repos: ~${res.repoTotalCount ?? res.totalCount}`);
+    if (res.queryTranslation) {
+      console.log(`Translated (${res.queryTranslation.method}): "${res.queryTranslation.original}" -> "${res.queryTranslation.effective}"`);
+    }
     if (res.notice) console.log(`Notice: ${res.notice}`);
     if (res.authHint) console.log(`Hint: ${res.authHint}`);
     for (const item of res.items) {
@@ -91,7 +95,7 @@ async function main() {
 
   if (command === 'inspect') {
     const { owner, repo } = splitRepo(positional[1]);
-    const detail = await client.inspectRepo(owner, repo, { ref: flags.ref });
+    const detail = await actions.repo({ owner, repo, ref: flags.ref, preferredPath: flags.preferred });
     if (flags.json) {
       console.log(JSON.stringify(detail, null, 2));
       return;
@@ -110,7 +114,7 @@ async function main() {
   if (command === 'read') {
     const { owner, repo } = splitRepo(positional[1]);
     const filePath = positional[2];
-    const file = await client.readRepoFile(owner, repo, filePath, { ref: flags.ref });
+    const file = await actions.file({ owner, repo, path: filePath, ref: flags.ref });
     if (flags.json) {
       console.log(JSON.stringify(file, null, 2));
       return;
@@ -125,6 +129,31 @@ async function main() {
     }
     process.stdout.write(file.content || '');
     return;
+  }
+
+  if (command === 'update') {
+    const sub = positional[1] || 'check';
+    if (sub === 'check' || sub === 'status') {
+      const res = await actions.update_check({ force: true, repoOverride: flags.repo });
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(`Current: v${res.currentVersion} | Status: ${res.status}${res.latestVersion ? ` | Latest: v${res.latestVersion}` : ''}`);
+      if (res.updateRepo) console.log(`Repo: ${res.updateRepo}`);
+      if (res.releaseUrl) console.log(`Release: ${res.releaseUrl}`);
+      if (res.error) console.log(`Note: ${res.error}`);
+      return;
+    }
+    if (sub === 'install') {
+      const res = await actions.update_install({ repoOverride: flags.repo });
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(`Updated SkillSearch to v${res.installedVersion || res.latestVersion}. Restart Antigravity / Codex / Claude to apply.`);
+      return;
+    }
   }
 
   printHelp();

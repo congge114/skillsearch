@@ -11,57 +11,74 @@
 <body>
   <div id="app" class="app" data-view="list">
     <header class="topbar">
-      <div class="topbar-row">
+      <div class="topbar-main">
         <div class="brand">
           <img src="/logo.svg" alt="" class="brand-logo" width="22" height="22">
           <h1 class="brand-title">SkillSearch</h1>
         </div>
-        <button id="auth-btn" type="button" class="status-pill" aria-haspopup="dialog" aria-controls="settings-dialog" title="查看 GitHub 认证与 API 配额">
-          <span id="auth-dot" class="status-dot" aria-hidden="true"></span>
-          <span id="auth-label" class="status-text">检测认证中…</span>
-        </button>
-      </div>
 
-      <form id="search-form" class="search-form" role="search">
-        <div class="search-field">
-          <svg class="icon search-icon" viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="7" cy="7" r="4.5"></circle>
-            <path d="m10.5 10.5 3 3"></path>
-          </svg>
-          <input
-            id="search-input"
-            class="search-input"
-            type="search"
-            placeholder="搜索 GitHub 上的 SKILL.md（如 playwright、react、git）"
-            aria-label="搜索 GitHub Skill"
-            autocomplete="off"
-            spellcheck="false"
-          >
-          <button id="clear-btn" type="button" class="clear-btn hidden" aria-label="清空搜索">×</button>
+        <form id="search-form" class="search-form" role="search">
+          <div class="search-field">
+            <svg class="icon search-icon" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5"></circle>
+              <path d="m10.5 10.5 3 3"></path>
+            </svg>
+            <input
+              id="search-input"
+              class="search-input"
+              type="search"
+              placeholder="用中文描述需求或搜英文关键词 / owner/repo（⌘K）"
+              aria-label="用中文或英文搜索 GitHub Skill，或输入仓库地址"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <button id="clear-btn" type="button" class="clear-btn hidden" aria-label="清空搜索">×</button>
+          </div>
+          <button id="search-submit" type="submit" class="btn btn-primary">搜索</button>
+        </form>
+
+        <div class="topbar-actions">
+          <button id="update-pill-btn" type="button" class="update-pill hidden" aria-haspopup="dialog" aria-controls="settings-dialog" title="发现 SkillSearch 新版本，点击查看并一键更新">
+            <span class="update-dot" aria-hidden="true"></span>
+            <span id="update-pill-label">发现新版本</span>
+          </button>
+          <button id="auth-btn" type="button" class="status-pill" aria-haspopup="dialog" aria-controls="settings-dialog" title="查看 GitHub 认证、API 配额与插件更新">
+            <span id="auth-dot" class="status-dot" aria-hidden="true"></span>
+            <span id="auth-label" class="status-text">检测认证中…</span>
+          </button>
         </div>
-        <button id="search-submit" type="submit" class="btn btn-primary">搜索</button>
-      </form>
+      </div>
 
       <div class="filter-bar">
         <div id="category-list" class="category-list" role="tablist" aria-label="技能分类"></div>
-        <label class="sort-wrap">
-          <span class="sr-only">排序方式</span>
-          <select id="sort-select" class="sort-select" aria-label="排序方式">
-            <option value="relevance">综合相关</option>
-            <option value="stars">最多 Star</option>
-            <option value="updated">最近更新</option>
-          </select>
-        </label>
+        <div class="filter-right">
+          <button id="installed-toggle-btn" type="button" class="installed-toggle hidden" aria-expanded="false" aria-controls="installed-drawer" title="查看本机已安装的 Skill">
+            已安装 <span id="installed-count" class="installed-count">0</span>
+          </button>
+          <label class="sort-wrap">
+            <span class="sr-only">排序方式</span>
+            <select id="sort-select" class="sort-select" aria-label="排序方式">
+              <option value="relevance">综合相关</option>
+              <option value="stars">最多 Star</option>
+              <option value="updated">最近更新</option>
+            </select>
+          </label>
+        </div>
       </div>
+
+      <div id="installed-drawer" class="installed-drawer hidden" aria-label="本机已安装的 Skill"></div>
     </header>
 
-    <main class="workspace">
-      <section class="pane-list" aria-label="搜索结果">
+    <main id="workspace" class="workspace">
+      <section id="pane-list" class="pane-list" aria-label="搜索结果">
         <div id="list-banner" class="banner hidden" role="status"></div>
+        <div id="list-translation-bar" class="translation-bar hidden" role="status"></div>
+        <div id="list-inline-error" class="inline-error hidden" role="alert"></div>
         <div id="list-meta" class="list-meta">
           <span id="result-summary">正在加载热门 Skill…</span>
           <span id="mode-badge" class="mode-badge hidden"></span>
         </div>
+        <div id="list-refresh-bar" class="list-refresh-bar hidden" role="status" aria-live="polite"></div>
 
         <div id="list-loading" class="skeleton-list" aria-busy="true" aria-label="加载搜索结果">
           <div class="skeleton-row"><span class="skel w-55"></span><span class="skel w-90"></span><span class="skel w-35"></span></div>
@@ -81,7 +98,8 @@
 
         <div id="list-empty" class="state-box hidden">
           <p class="state-title">没有找到匹配的 GitHub Skill</p>
-          <p class="state-desc">尝试更简短的英文关键词，或切换回「全部」分类。</p>
+          <p class="state-desc">尝试更简短的英文关键词，或直接粘贴 <code>owner/repo</code> 打开仓库。</p>
+          <div id="hot-chips-empty" class="hot-chips" aria-label="热门关键词"></div>
           <button id="reset-filter-btn" type="button" class="btn btn-secondary">查看热门 Skill</button>
         </div>
 
@@ -94,20 +112,26 @@
         </nav>
       </section>
 
-      <section class="pane-inspector" aria-label="仓库与源码预览">
+      <section id="pane-inspector" class="pane-inspector" aria-label="仓库与源码预览">
+        <div id="inspector-mobile-bar" class="inspector-mobile-bar">
+          <button id="back-btn" type="button" class="back-btn">← 返回列表</button>
+          <span id="inspector-mobile-repo" class="mobile-repo-name"></span>
+        </div>
+
         <div id="inspector-empty" class="inspector-placeholder">
           <img src="/logo.svg" alt="" width="36" height="36" class="placeholder-logo">
           <p class="state-title">选择左侧任意仓库查看 SKILL.md</p>
-          <p class="state-desc">支持自动识别多 Skill 仓库、浏览完整目录树、在线预览源码，并一键发送给当前对话 Agent 审查或安装。</p>
+          <p class="state-desc">支持识别多 Skill 仓库、安全结构速览、在线预览源码，并交由 Agent 审查或安装。</p>
+          <div id="hot-chips-placeholder" class="hot-chips" aria-label="快捷搜索推荐"></div>
         </div>
 
         <div id="inspector-loading" class="inspector-loading hidden" aria-busy="true">
           <div class="skeleton-row"><span class="skel w-45"></span><span class="skel w-75"></span></div>
           <div class="skeleton-row"><span class="skel w-90"></span><span class="skel w-85"></span><span class="skel w-60"></span></div>
+          <div class="skeleton-row"><span class="skel w-80"></span><span class="skel w-75"></span><span class="skel w-50"></span></div>
         </div>
 
         <div id="inspector-error" class="state-box hidden" role="alert">
-          <button id="inspector-error-back" type="button" class="back-btn">← 返回列表</button>
           <p id="inspector-error-msg" class="state-title"></p>
           <button id="retry-repo-btn" type="button" class="btn btn-secondary">重新加载仓库</button>
         </div>
@@ -115,21 +139,37 @@
         <div id="inspector-content" class="inspector-content hidden">
           <div class="inspector-header">
             <div class="inspector-nav">
-              <button id="back-btn" type="button" class="back-btn">← 返回列表</button>
               <a id="repo-link" class="repo-heading" href="#" target="_blank" rel="noopener noreferrer"></a>
               <span id="repo-ref" class="ref-chip"></span>
             </div>
             <p id="repo-desc" class="inspector-desc"></p>
+            <div id="repo-safety-strip" class="safety-strip hidden" aria-label="结构与安全摘要"></div>
             <div class="inspector-bar">
               <div id="repo-stats" class="stat-cluster"></div>
               <div class="inspector-actions">
                 <button id="send-agent-btn" type="button" class="btn btn-primary sm">让 Agent 安装</button>
-                <button id="copy-skill-btn" type="button" class="btn btn-secondary sm">复制链接</button>
+                <button id="ai-summary-btn" type="button" class="btn btn-secondary sm" title="按需生成中文 AI 简介">AI 简介</button>
+                <button id="copy-prompt-btn" type="button" class="btn btn-secondary sm">复制提示词</button>
+                <button id="copy-skill-btn" type="button" class="btn btn-ghost sm">复制链接</button>
               </div>
             </div>
           </div>
 
-          <div id="skills-strip" class="skills-strip hidden" aria-label="仓库内包含的 Skill"></div>
+          <div id="skills-section" class="skills-section hidden">
+            <div id="skills-toolbar" class="skills-toolbar hidden">
+              <input
+                id="skill-filter-input"
+                class="skill-filter-input"
+                type="search"
+                placeholder="筛选仓库内的 Skill…"
+                aria-label="筛选仓库内的 Skill"
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <span id="skills-count" class="skills-count"></span>
+            </div>
+            <div id="skills-strip" class="skills-strip" aria-label="仓库内包含的 Skill"></div>
+          </div>
 
           <div class="inspector-body">
             <aside id="tree-panel" class="tree-panel" aria-label="仓库文件树">
@@ -158,7 +198,7 @@
                     <button id="mode-rendered-btn" type="button" class="seg-btn active" data-mode="rendered">预览</button>
                     <button id="mode-raw-btn" type="button" class="seg-btn" data-mode="raw">源码</button>
                   </div>
-                  <button id="copy-file-btn" type="button" class="btn btn-ghost xs">复制源码</button>
+                  <button id="copy-file-btn" type="button" class="btn btn-ghost xs" disabled>复制源码</button>
                   <a id="file-github-link" class="btn btn-ghost xs hidden" href="#" target="_blank" rel="noopener noreferrer">GitHub</a>
                 </div>
               </div>
@@ -174,6 +214,7 @@
                 <p id="file-error-msg" class="state-title"></p>
               </div>
 
+              <div id="ai-summary-card" class="ai-summary-card hidden" aria-live="polite"></div>
               <div id="frontmatter-card" class="frontmatter-card hidden"></div>
               <div id="file-preview" class="file-preview"></div>
             </article>
@@ -209,15 +250,86 @@
         <div class="dialog-actions">
           <button id="clear-token-btn" type="button" class="btn btn-ghost">清除手动 Token</button>
           <span class="spacer"></span>
-          <button id="cancel-dialog-btn" type="button" class="btn btn-secondary">取消</button>
           <button id="save-token-btn" type="submit" class="btn btn-primary">验证并保存</button>
         </div>
       </form>
+
+      <details id="ai-config-details" class="update-section ai-config-details">
+        <summary class="ai-config-summary">
+          <span class="update-title">AI 中文简介与中译英检索（可选）</span>
+          <span id="ai-config-badge" class="ref-chip">内置词库</span>
+        </summary>
+        <div class="ai-config-body">
+          <div id="ai-status-box" class="auth-details">
+            <div id="ai-status-text">未配置面板内 AI 接口：当前自动使用内置中英词库搜纯英文 Skill，点击「AI 简介」可查看本地结构速览或一键交给当前对话 Agent 解读。</div>
+          </div>
+          <form id="ai-config-form" class="token-form">
+            <label for="ai-provider-select" class="field-label">服务协议</label>
+            <select id="ai-provider-select" class="text-input">
+              <option value="openai">OpenAI 兼容（OpenAI / DeepSeek / OpenRouter / 本地 Ollama）</option>
+              <option value="gemini">Google Gemini API</option>
+              <option value="anthropic">Anthropic Claude API</option>
+            </select>
+            <label for="ai-base-url-input" class="field-label">接口地址（可选，留空使用默认；支持 http://127.0.0.1:11434/v1）</label>
+            <input id="ai-base-url-input" class="text-input" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false">
+            <label for="ai-model-input" class="field-label">模型名称（可选，留空使用轻量默认模型）</label>
+            <input id="ai-model-input" class="text-input" type="text" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
+            <label for="ai-key-input" class="field-label">API Key（本地 Ollama 可留空，仅 0600 本地保存）</label>
+            <input id="ai-key-input" class="text-input" type="password" placeholder="留空表示保持当前 Key 不变" autocomplete="off" spellcheck="false">
+            <label class="checkbox-row">
+              <input id="ai-auto-summary-check" type="checkbox">
+              <span>打开 SKILL.md 时自动生成 AI 简介（默认关闭，按需点击「AI 简介」）</span>
+            </label>
+            <p id="ai-feedback" class="form-feedback hidden" role="status"></p>
+            <div class="dialog-actions">
+              <button id="clear-ai-key-btn" type="button" class="btn btn-ghost sm">清除 AI Key</button>
+              <span class="spacer"></span>
+              <button id="save-ai-config-btn" type="submit" class="btn btn-secondary sm">保存 AI 配置</button>
+            </div>
+          </form>
+        </div>
+      </details>
+
+      <section class="update-section" aria-labelledby="update-heading">
+        <div class="update-header">
+          <h3 id="update-heading" class="update-title">插件自动更新</h3>
+          <span id="update-version-badge" class="ref-chip">v0.1.0</span>
+        </div>
+        <div id="update-status-box" class="auth-details">
+          <div id="update-status-text">正在检测更新状态…</div>
+          <a id="update-release-link" class="hidden" href="#" target="_blank" rel="noopener noreferrer">查看 GitHub Release 说明</a>
+        </div>
+        <pre id="update-notes-box" class="update-notes hidden"></pre>
+        <form id="update-config-form" class="token-form">
+          <label for="update-repo-input" class="field-label">更新源 GitHub 仓库（owner/repo 或完整链接）</label>
+          <input
+            id="update-repo-input"
+            class="text-input"
+            type="text"
+            placeholder="例如 yourname/skillsearch"
+            autocomplete="off"
+            spellcheck="false"
+          >
+          <label class="checkbox-row">
+            <input id="auto-update-check" type="checkbox" checked>
+            <span>启动时自动检查 GitHub Releases 新版本（仅提示，点击后更新）</span>
+          </label>
+          <p id="update-feedback" class="form-feedback hidden" role="status"></p>
+          <div class="dialog-actions">
+            <button id="save-update-config-btn" type="submit" class="btn btn-secondary sm">保存更新源</button>
+            <button id="check-update-btn" type="button" class="btn btn-secondary sm">检查更新</button>
+            <button id="install-update-btn" type="button" class="btn btn-primary sm hidden">一键更新</button>
+            <span class="spacer"></span>
+            <button id="cancel-dialog-btn" type="button" class="btn btn-ghost sm">关闭</button>
+          </div>
+        </form>
+      </section>
     </div>
   </dialog>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/app.js"></script>
+  <script src="/markdown.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>
