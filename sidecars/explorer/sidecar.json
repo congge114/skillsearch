@@ -1,0 +1,26 @@
+{
+  "command": "node",
+  "args": [
+    "main.mjs"
+  ],
+  "env": {
+    "SKILLSEARCH_VERSION": "0.1.0"
+  },
+  "restart_policy": "always",
+  "display_name": "SkillSearch",
+  "description": "Search GitHub for Antigravity and Agent skills (SKILL.md), inspect repository file trees and source code, and send selected skills to the conversation agent.",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": true
+  },
+  "ui_config": {
+    "display_name": "SkillSearch",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "SkillSearch"
+      }
+    ]
+  }
+}

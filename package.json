@@ -1,0 +1,15 @@
+{
+  "name": "agy-skillsearch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Antigravity plugin with an embedded Sidecar Web UI for discovering and inspecting GitHub Agent Skills (SKILL.md).",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev": "node sidecars/explorer/main.mjs --standalone",
+    "cli": "node scripts/cli.mjs"
+  }
+}
