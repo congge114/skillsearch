@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SkillSearch</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app" class="app" data-view="list">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <img src="/logo.svg" alt="" class="brand-logo" width="22" height="22">
+          <h1 class="brand-title">SkillSearch</h1>
+        </div>
+        <button id="auth-btn" type="button" class="status-pill" aria-haspopup="dialog" aria-controls="settings-dialog" title="查看 GitHub 认证与 API 配额">
+          <span id="auth-dot" class="status-dot" aria-hidden="true"></span>
+          <span id="auth-label" class="status-text">检测认证中…</span>
+        </button>
+      </div>
+
+      <form id="search-form" class="search-form" role="search">
+        <div class="search-field">
+          <svg class="icon search-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5"></circle>
+            <path d="m10.5 10.5 3 3"></path>
+          </svg>
+          <input
+            id="search-input"
+            class="search-input"
+            type="search"
+            placeholder="搜索 GitHub 上的 SKILL.md（如 playwright、react、git）"
+            aria-label="搜索 GitHub Skill"
+            autocomplete="off"
+            spellcheck="false"
+          >
+          <button id="clear-btn" type="button" class="clear-btn hidden" aria-label="清空搜索">×</button>
+        </div>
+        <button id="search-submit" type="submit" class="btn btn-primary">搜索</button>
+      </form>
+
+      <div class="filter-bar">
+        <div id="category-list" class="category-list" role="tablist" aria-label="技能分类"></div>
+        <label class="sort-wrap">
+          <span class="sr-only">排序方式</span>
+          <select id="sort-select" class="sort-select" aria-label="排序方式">
+            <option value="relevance">综合相关</option>
+            <option value="stars">最多 Star</option>
+            <option value="updated">最近更新</option>
+          </select>
+        </label>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="pane-list" aria-label="搜索结果">
+        <div id="list-banner" class="banner hidden" role="status"></div>
+        <div id="list-meta" class="list-meta">
+          <span id="result-summary">正在加载热门 Skill…</span>
+          <span id="mode-badge" class="mode-badge hidden"></span>
+        </div>
+
+        <div id="list-loading" class="skeleton-list" aria-busy="true" aria-label="加载搜索结果">
+          <div class="skeleton-row"><span class="skel w-55"></span><span class="skel w-90"></span><span class="skel w-35"></span></div>
+          <div class="skeleton-row"><span class="skel w-45"></span><span class="skel w-85"></span><span class="skel w-40"></span></div>
+          <div class="skeleton-row"><span class="skel w-60"></span><span class="skel w-75"></span><span class="skel w-30"></span></div>
+          <div class="skeleton-row"><span class="skel w-50"></span><span class="skel w-80"></span><span class="skel w-45"></span></div>
+        </div>
+
+        <div id="list-error" class="state-box hidden" role="alert">
+          <p id="list-error-msg" class="state-title"></p>
+          <p id="list-error-sub" class="state-desc"></p>
+          <div class="state-actions">
+            <button id="retry-search-btn" type="button" class="btn btn-secondary">重试搜索</button>
+            <button id="error-token-btn" type="button" class="btn btn-ghost hidden">配置 GitHub Token</button>
+          </div>
+        </div>
+
+        <div id="list-empty" class="state-box hidden">
+          <p class="state-title">没有找到匹配的 GitHub Skill</p>
+          <p class="state-desc">尝试更简短的英文关键词，或切换回「全部」分类。</p>
+          <button id="reset-filter-btn" type="button" class="btn btn-secondary">查看热门 Skill</button>
+        </div>
+
+        <div id="results" class="results" role="list"></div>
+
+        <nav id="pagination" class="pagination hidden" aria-label="结果分页">
+          <button id="prev-page-btn" type="button" class="btn btn-ghost sm">上一页</button>
+          <span id="page-info" class="page-info"></span>
+          <button id="next-page-btn" type="button" class="btn btn-ghost sm">下一页</button>
+        </nav>
+      </section>
+
+      <section class="pane-inspector" aria-label="仓库与源码预览">
+        <div id="inspector-empty" class="inspector-placeholder">
+          <img src="/logo.svg" alt="" width="36" height="36" class="placeholder-logo">
+          <p class="state-title">选择左侧任意仓库查看 SKILL.md</p>
+          <p class="state-desc">支持自动识别多 Skill 仓库、浏览完整目录树、在线预览源码，并一键发送给当前对话 Agent 审查或安装。</p>
+        </div>
+
+        <div id="inspector-loading" class="inspector-loading hidden" aria-busy="true">
+          <div class="skeleton-row"><span class="skel w-45"></span><span class="skel w-75"></span></div>
+          <div class="skeleton-row"><span class="skel w-90"></span><span class="skel w-85"></span><span class="skel w-60"></span></div>
+        </div>
+
+        <div id="inspector-error" class="state-box hidden" role="alert">
+          <button id="inspector-error-back" type="button" class="back-btn">← 返回列表</button>
+          <p id="inspector-error-msg" class="state-title"></p>
+          <button id="retry-repo-btn" type="button" class="btn btn-secondary">重新加载仓库</button>
+        </div>
+
+        <div id="inspector-content" class="inspector-content hidden">
+          <div class="inspector-header">
+            <div class="inspector-nav">
+              <button id="back-btn" type="button" class="back-btn">← 返回列表</button>
+              <a id="repo-link" class="repo-heading" href="#" target="_blank" rel="noopener noreferrer"></a>
+              <span id="repo-ref" class="ref-chip"></span>
+            </div>
+            <p id="repo-desc" class="inspector-desc"></p>
+            <div class="inspector-bar">
+              <div id="repo-stats" class="stat-cluster"></div>
+              <div class="inspector-actions">
+                <button id="send-agent-btn" type="button" class="btn btn-primary sm">让 Agent 安装</button>
+                <button id="copy-skill-btn" type="button" class="btn btn-secondary sm">复制链接</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="skills-strip" class="skills-strip hidden" aria-label="仓库内包含的 Skill"></div>
+
+          <div class="inspector-body">
+            <aside id="tree-panel" class="tree-panel" aria-label="仓库文件树">
+              <div class="tree-header">
+                <span class="tree-title">文件目录</span>
+                <div class="tree-controls">
+                  <div id="tree-scope-group" class="segmented hidden" role="group" aria-label="文件树范围">
+                    <button id="scope-skill-btn" type="button" class="seg-btn active" data-scope="skill">当前 Skill</button>
+                    <button id="scope-repo-btn" type="button" class="seg-btn" data-scope="repo">全部文件</button>
+                  </div>
+                  <button id="toggle-tree-btn" type="button" class="btn btn-ghost xs" aria-expanded="true">收起</button>
+                </div>
+              </div>
+              <div id="tree-note" class="tree-note hidden"></div>
+              <div id="file-tree" class="file-tree" role="tree"></div>
+            </aside>
+
+            <article class="preview-panel" aria-label="文件内容预览">
+              <div class="preview-header">
+                <div class="preview-path-wrap">
+                  <code id="file-path" class="file-path">SKILL.md</code>
+                  <span id="file-size" class="file-size"></span>
+                </div>
+                <div class="preview-actions">
+                  <div id="md-mode-group" class="segmented hidden" role="group" aria-label="查看模式">
+                    <button id="mode-rendered-btn" type="button" class="seg-btn active" data-mode="rendered">预览</button>
+                    <button id="mode-raw-btn" type="button" class="seg-btn" data-mode="raw">源码</button>
+                  </div>
+                  <button id="copy-file-btn" type="button" class="btn btn-ghost xs">复制源码</button>
+                  <a id="file-github-link" class="btn btn-ghost xs hidden" href="#" target="_blank" rel="noopener noreferrer">GitHub</a>
+                </div>
+              </div>
+
+              <div id="file-loading" class="file-loading hidden" aria-busy="true">
+                <span class="skel w-60"></span>
+                <span class="skel w-90"></span>
+                <span class="skel w-85"></span>
+                <span class="skel w-75"></span>
+              </div>
+
+              <div id="file-error" class="state-box compact hidden" role="alert">
+                <p id="file-error-msg" class="state-title"></p>
+              </div>
+
+              <div id="frontmatter-card" class="frontmatter-card hidden"></div>
+              <div id="file-preview" class="file-preview"></div>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="settings-dialog" class="dialog" closedby="any" aria-labelledby="settings-title">
+    <div class="dialog-inner">
+      <div class="dialog-header">
+        <h2 id="settings-title" class="dialog-title">GitHub 访问与配额设置</h2>
+        <button id="dialog-close-btn" type="button" class="icon-close" aria-label="关闭设置">×</button>
+      </div>
+
+      <div id="auth-details" class="auth-details"></div>
+
+      <form id="token-form" class="token-form">
+        <label for="token-input" class="field-label">GitHub Personal Access Token（可选）</label>
+        <input
+          id="token-input"
+          class="text-input"
+          type="password"
+          placeholder="ghp_... 或 github_pat_..."
+          autocomplete="off"
+          spellcheck="false"
+        >
+        <p class="field-hint">
+          认证优先级：此处配置的 Token &gt; 环境变量 <code>GITHUB_TOKEN</code> &gt; 本机 <code>gh CLI</code> 登录态 &gt; 匿名。Token 仅以 <code>0600</code> 权限保存在本机插件数据目录中。
+        </p>
+        <p id="token-feedback" class="form-feedback hidden" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="clear-token-btn" type="button" class="btn btn-ghost">清除手动 Token</button>
+          <span class="spacer"></span>
+          <button id="cancel-dialog-btn" type="button" class="btn btn-secondary">取消</button>
+          <button id="save-token-btn" type="submit" class="btn btn-primary">验证并保存</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
