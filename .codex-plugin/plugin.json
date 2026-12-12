@@ -1,6 +1,6 @@
 {
   "name": "skillsearch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Search GitHub for Agent Skills (SKILL.md), inspect repository file trees and security summaries in the sidebar, and hand off safe installation.",
   "keywords": [
     "skills",

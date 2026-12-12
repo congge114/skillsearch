@@ -473,6 +473,7 @@
         state.category = cat.id;
         state.page = 1;
         syncCategorySelection(cat.id);
+        goBackToList();
         void runSearch({ preserveExisting: true, rollback: { category: prevCategory, page: prevPage } });
       });
       els.categoryList.appendChild(btn);
@@ -480,6 +481,7 @@
   }
 
   function triggerQuickSearch(term) {
+    goBackToList();
     els.searchInput.value = term;
     els.clearBtn.classList.toggle('hidden', !term);
     state.query = term;
@@ -845,6 +847,7 @@
       const activate = () => void openRepo(item.owner, item.repo, item.matchedSkillPaths?.[0] || '');
       row.addEventListener('click', activate);
       row.addEventListener('keydown', event => {
+        if (event.target !== row) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           activate();
@@ -869,6 +872,8 @@
   function resetFileViewerState() {
     state.fileDetail = null;
     state.aiSummarySeq++;
+    els.aiSummaryBtn.disabled = false;
+    els.fileLoading.classList.add('hidden');
     els.copyFileBtn.disabled = true;
     els.fileGithubLink.classList.add('hidden');
     els.fileGithubLink.removeAttribute('href');
@@ -2043,10 +2048,7 @@
       void openRepo(direct.owner, direct.repo, direct.preferredPath, direct.ref);
       return;
     }
-    state.query = raw;
-    state.noTranslate = false;
-    state.page = 1;
-    void runSearch({ preserveExisting: true });
+    triggerQuickSearch(raw);
   });
 
   els.searchInput.addEventListener('input', () => {
@@ -2057,10 +2059,7 @@
     els.searchInput.value = '';
     els.clearBtn.classList.add('hidden');
     if (state.query) {
-      state.query = '';
-      state.noTranslate = false;
-      state.page = 1;
-      void runSearch({ preserveExisting: true });
+      triggerQuickSearch('');
     }
     els.searchInput.focus();
   });
@@ -2216,16 +2215,15 @@
       if (direct) {
         void openRepo(direct.owner, direct.repo, direct.preferredPath, direct.ref);
       } else {
-        state.query = raw;
-        state.page = 1;
-        void runSearch({ preserveExisting: true });
+        triggerQuickSearch(raw);
       }
     }
   });
 
   function navigateListByDelta(delta) {
     if (!state.items.length) return;
-    const currentIndex = state.items.findIndex(item => item.fullName === state.selectedRepoKey);
+    const focusedRepo = document.activeElement?.closest('.repo-row')?.dataset.repo;
+    const currentIndex = state.items.findIndex(item => item.fullName === (focusedRepo ?? state.selectedRepoKey));
     const nextIndex = currentIndex < 0
       ? (delta > 0 ? 0 : state.items.length - 1)
       : Math.max(0, Math.min(state.items.length - 1, currentIndex + delta));

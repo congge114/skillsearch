@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
 import { dirname, join } from 'node:path';
 import { createUpdater, compareVersions, parseGitHubRepo } from '../lib/updater.mjs';
 import { createTokenStore } from '../lib/token-store.mjs';
@@ -49,6 +51,40 @@ test('settings retain the token and update configuration across writes', t => {
   assert.equal(statSync(join(dir, 'settings.json')).mode & 0o777, 0o600);
 });
 
+test('concurrent settings patches preserve fields written by another writer', async t => {
+  const dir = temp(t);
+  const store = createTokenStore({ dataDir: dir });
+  const source = new URL('../lib/token-store.mjs', import.meta.url).href;
+  const start = new Int32Array(new SharedArrayBuffer(4));
+  const patches = [{ aiModel: 'demo' }, { updateRepo: 'demo/repo' }];
+  const workers = patches.map(patch => {
+    const script = new URL('data:text/javascript,' + encodeURIComponent(`
+      import { parentPort, workerData } from 'node:worker_threads';
+      import { createTokenStore } from ${JSON.stringify(source)};
+      const { dir, start, patch } = workerData;
+      const store = createTokenStore({ dataDir: dir });
+      parentPort.postMessage('ready');
+      for (let round = 1; round <= 12; round++) {
+        while (Atomics.load(start, 0) < round) Atomics.wait(start, 0, round - 1);
+        store.updateSettings(patch);
+        parentPort.postMessage(round);
+      }
+    `));
+    return new Worker(script, { workerData: { dir, start, patch } });
+  });
+  t.after(() => Promise.all(workers.map(worker => worker.terminate())));
+  await Promise.all(workers.map(worker => once(worker, 'message')));
+  for (let round = 1; round <= 12; round++) {
+    store.updateSettings({ aiModel: '', updateRepo: '' });
+    const completed = workers.map(worker => once(worker, 'message'));
+    Atomics.store(start, 0, round);
+    Atomics.notify(start, 0);
+    await Promise.all(completed);
+    assert.equal(store.getSettings().aiModel, 'demo');
+    assert.equal(store.getSettings().updateRepo, 'demo/repo');
+  }
+});
+
 test('release status, repository precedence, authorization and cache', async t => {
   const dir = temp(t), tokenStore = createTokenStore({ dataDir: dir });
   const env = {};
@@ -84,6 +120,7 @@ test('update verifies the archive, swaps installs, and rolls back on a secondary
   tokenStore.updateSettings({ updateRepo: 'org/app' });
   const bytes = Buffer.from('archive');
   let checksum = '0'.repeat(64), extracted = 0;
+  let bundleVersion = '2', incomplete = true;
   const base = 'https://github.com/org/app/releases/download/v2/';
   const asset = name => ({ name, browser_download_url: base + name });
   const options = { currentVersion: '1', tokenStore, targetDirs: [target, secondary], pluginDir: target,
@@ -95,9 +132,16 @@ test('update verifies the archive, swaps installs, and rolls back on a secondary
     extractTarImpl: (archive, destination) => {
       assert.deepEqual(readFileSync(archive), bytes);
       extracted++;
-      write(destination, 'wrapper/plugin.json', JSON.stringify({ name: 'skillsearch', version: '2' }));
+      write(destination, 'wrapper/plugin.json', JSON.stringify({ name: 'skillsearch', version: bundleVersion }));
       write(destination, 'wrapper/lib/github.mjs', '');
       write(destination, 'wrapper/sidecars/explorer/main.mjs', '');
+      if (!incomplete) {
+        for (const path of ['package.json', 'lib/service.mjs', 'scripts/cli.mjs', 'mcp/server.mjs', 'sidecars/explorer/sidecar.json',
+          'sidecars/explorer/public/index.html', 'sidecars/explorer/public/app.js',
+          'sidecars/explorer/public/styles.css', 'sidecars/explorer/public/markdown.js', 'assets/logo.svg']) {
+          write(destination, 'wrapper/' + path, '');
+        }
+      }
     } };
   const link = join(dir, 'link');
   symlinkSync(target, link);
@@ -106,6 +150,13 @@ test('update verifies the archive, swaps installs, and rolls back on a secondary
   await assert.rejects(updater.installUpdate(), { code: 'CHECKSUM_MISMATCH' });
   assert.equal(extracted, 0);
   checksum = createHash('sha256').update(bytes).digest('hex');
+  await assert.rejects(updater.installUpdate(), { code: 'INVALID_BUNDLE' });
+  assert.equal(readFileSync(join(target, 'old'), 'utf8'), 'original');
+  incomplete = false;
+  bundleVersion = '1';
+  await assert.rejects(updater.installUpdate(), { code: 'INVALID_BUNDLE' });
+  assert.equal(readFileSync(join(target, 'old'), 'utf8'), 'original');
+  bundleVersion = '2';
   writeFileSync(secondary, 'invalid target');
   await assert.rejects(updater.installUpdate(), { code: 'INVALID_TARGET' });
   assert.equal(readFileSync(join(target, 'old'), 'utf8'), 'original');

@@ -27,7 +27,7 @@
               id="search-input"
               class="search-input"
               type="search"
-              placeholder="用中文描述需求或搜英文关键词 / owner/repo（⌘K）"
+              placeholder="搜索 Skill、关键词或 owner/repo"
               aria-label="用中文或英文搜索 GitHub Skill，或输入仓库地址"
               autocomplete="off"
               spellcheck="false"
@@ -55,14 +55,7 @@
           <button id="installed-toggle-btn" type="button" class="installed-toggle hidden" aria-expanded="false" aria-controls="installed-drawer" title="查看本机已安装的 Skill">
             已安装 <span id="installed-count" class="installed-count">0</span>
           </button>
-          <label class="sort-wrap">
-            <span class="sr-only">排序方式</span>
-            <select id="sort-select" class="sort-select" aria-label="排序方式">
-              <option value="relevance">综合相关</option>
-              <option value="stars">最多 Star</option>
-              <option value="updated">最近更新</option>
-            </select>
-          </label>
+
         </div>
       </div>
 
@@ -75,8 +68,18 @@
         <div id="list-translation-bar" class="translation-bar hidden" role="status"></div>
         <div id="list-inline-error" class="inline-error hidden" role="alert"></div>
         <div id="list-meta" class="list-meta">
-          <span id="result-summary">正在加载热门 Skill…</span>
-          <span id="mode-badge" class="mode-badge hidden"></span>
+          <div class="list-summary">
+            <span id="result-summary">正在加载热门 Skill…</span>
+            <span id="mode-badge" class="mode-badge hidden"></span>
+          </div>
+          <label class="sort-wrap">
+            <span class="sr-only">排序方式</span>
+            <select id="sort-select" class="sort-select" aria-label="排序方式">
+              <option value="relevance">综合相关</option>
+              <option value="stars">最多 Star</option>
+              <option value="updated">最近更新</option>
+            </select>
+          </label>
         </div>
         <div id="list-refresh-bar" class="list-refresh-bar hidden" role="status" aria-live="polite"></div>
 
@@ -120,8 +123,8 @@
 
         <div id="inspector-empty" class="inspector-placeholder">
           <img src="/logo.svg" alt="" width="36" height="36" class="placeholder-logo">
-          <p class="state-title">选择左侧任意仓库查看 SKILL.md</p>
-          <p class="state-desc">支持识别多 Skill 仓库、安全结构速览、在线预览源码，并交由 Agent 审查或安装。</p>
+          <p class="state-title">仓库预览</p>
+          <p class="state-desc">从左侧选择仓库，查看 SKILL.md 和文件目录。</p>
           <div id="hot-chips-placeholder" class="hot-chips" aria-label="快捷搜索推荐"></div>
         </div>
 
@@ -293,7 +296,7 @@
       <section class="update-section" aria-labelledby="update-heading">
         <div class="update-header">
           <h3 id="update-heading" class="update-title">插件自动更新</h3>
-          <span id="update-version-badge" class="ref-chip">v0.1.0</span>
+          <span id="update-version-badge" class="ref-chip">v0.1.1</span>
         </div>
         <div id="update-status-box" class="auth-details">
           <div id="update-status-text">正在检测更新状态…</div>

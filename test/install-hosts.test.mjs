@@ -108,3 +108,23 @@ test('installs and uninstalls Antigravity, Codex, and Claude bundles cleanly in 
   assert.equal(afterClaude.mcpServers.skillsearch, undefined);
   assert.ok(afterClaude.mcpServers.other);
 });
+
+test('Codex config edits preserve comments, multiline prompt text and unrelated tables', () => {
+  const prompt = 'instructions = """\n[marketplaces.skillsearch-local]\n\n\ntext\n"""\n';
+  const profile = '[profiles.dev] # user profile\nmodel = "sample"\n';
+  const original = prompt + '[marketplaces.skillsearch-local] # local\nsource = "old"\n' + profile;
+  const updated = upsertCodexConfigToml(original, '/tmp/new');
+  assert.equal(removeCodexConfigToml(updated), prompt + profile);
+  assert.equal(upsertCodexConfigToml(updated, '/tmp/new'), updated);
+});
+
+test('Claude validates all configs before installing any component', t => {
+  const home = mkdtempSync(join(tmpdir(), 'skillsearch-invalid-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const invalid of ['{"mcpServers":', '[]', '{"mcpServers":"unexpected"}']) {
+    writeFileSync(join(home, '.claude.json'), invalid);
+    assert.throws(() => installClaude({ home, env: { APPDATA: home } }));
+    assert.equal(readFileSync(join(home, '.claude.json'), 'utf8'), invalid);
+    assert.equal(existsSync(join(home, '.claude')), false);
+  }
+});

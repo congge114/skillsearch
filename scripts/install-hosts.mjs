@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -15,7 +15,7 @@ function atomicWriteText(targetPath, content) {
   mkdirSync(dirname(targetPath), { recursive: true });
   const tmp = join(dirname(targetPath), `.skillsearch-${randomUUID()}.tmp`);
   try {
-    writeFileSync(tmp, content, 'utf8');
+    writeFileSync(tmp, content, { mode: existsSync(targetPath) ? statSync(targetPath).mode & 0o777 : 0o600 });
     renameSync(tmp, targetPath);
   } finally {
     rmSync(tmp, { force: true });
@@ -26,27 +26,39 @@ function escapeTomlString(value) {
   return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-function stripTomlSection(content, headerLine) {
-  const lines = String(content || '').replace(/\r\n?/g, '\n').split('\n');
-  const out = [];
-  let skipping = false;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed === headerLine) {
-      skipping = true;
-      continue;
+// Mask strings and comments while tracking multiline values. A line resembling
+// a table header inside a prompt or nested array is ordinary configuration data.
+function stripTomlSections(content) {
+  const section = /^\s*\[(.+?)\]\s*(?:#.*)?$/;
+  const owned = /^(?:["']?marketplaces["']?\s*\.\s*["']?skillsearch-local["']?|["']?plugins["']?\s*\.\s*["']skillsearch@skillsearch-local["'])$/;
+  let quote = '', depth = 0, skipping = false;
+  const kept = [];
+  for (const line of content.match(/[^\n]*\n|[^\n]+$/g) || []) {
+    const header = !quote && !depth && section.exec(line.trimEnd());
+    if (header) skipping = owned.test(header[1].trim());
+    if (!skipping) kept.push(line);
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (quote) {
+        if (c === '\\' && quote[0] === '"') i++;
+        else if (line.startsWith(quote, i)) {
+          i += quote.length - 1;
+          if (quote.length === 3) while (line[i + 1] === quote[0]) i++;
+          quote = '';
+        }
+      } else if (c === '#') break;
+      else if (c === '"' || c === "'") {
+        quote = line.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+        i += quote.length - 1;
+      } else if (c === '[' || c === '{') depth++;
+      else if (c === ']' || c === '}') depth--;
     }
-    if (skipping && /^\[.+\]$/.test(trimmed)) {
-      skipping = false;
-    }
-    if (!skipping) out.push(line);
   }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
+  return kept.join('');
 }
 
 export function upsertCodexConfigToml(existingContent, marketplaceDir) {
-  let cleaned = stripTomlSection(existingContent, '[marketplaces.skillsearch-local]');
-  cleaned = stripTomlSection(cleaned, '[plugins."skillsearch@skillsearch-local"]');
+  const cleaned = stripTomlSections(existingContent || '');
   const block = [
     '[marketplaces.skillsearch-local]',
     'source_type = "local"',
@@ -55,13 +67,12 @@ export function upsertCodexConfigToml(existingContent, marketplaceDir) {
     '[plugins."skillsearch@skillsearch-local"]',
     'enabled = true',
   ].join('\n');
-  return cleaned ? `${cleaned}\n\n${block}\n` : `${block}\n`;
+  return cleaned + (cleaned && !cleaned.endsWith('\n') ? '\n' : '') + block + '\n';
 }
 
 export function removeCodexConfigToml(existingContent) {
-  let cleaned = stripTomlSection(existingContent, '[marketplaces.skillsearch-local]');
-  cleaned = stripTomlSection(cleaned, '[plugins."skillsearch@skillsearch-local"]');
-  return cleaned ? `${cleaned}\n` : '';
+  const cleaned = stripTomlSections(existingContent || '');
+  return cleaned;
 }
 
 export function upsertJsonMcpServer(existingJson, serverEntryPath, nodeCommand = 'node') {
@@ -210,30 +221,58 @@ export function installCodex({ repoDir = REPO_DIR, mode = 'copy', home = homedir
   return { marketplaceDir, pluginDest, configPath, skillDest };
 }
 
-function updateClaudeMcpConfig(configPath, serverPath, updatedConfigs) {
-  backupOnce(configPath);
-  const nextJson = upsertJsonMcpServer(readJsonSafe(configPath), serverPath);
-  atomicWriteText(configPath, `${JSON.stringify(nextJson, null, 2)}\n`);
-  updatedConfigs.push(configPath);
-}
-
 export function installClaude({ repoDir = REPO_DIR, mode = 'copy', home = homedir(), env = process.env } = {}) {
   const claudeDir = join(home, '.claude');
   const pluginDest = join(claudeDir, 'plugins', 'skillsearch');
-  installDir(repoDir, pluginDest, mode);
-
   const skillDest = join(claudeDir, 'skills', 'skillsearch');
-  installSkillFolder(join(repoDir, 'skills', 'skillsearch'), skillDest, mode);
-
   const serverPath = join(pluginDest, 'mcp', 'server.mjs');
-  const updatedConfigs = [];
+  const updatedConfigs = [resolveClaudeDesktopConfigPath(home, env)];
+  const codeConfig = join(home, '.claude.json');
+  if (existsSync(codeConfig)) updatedConfigs.push(codeConfig);
 
-  updateClaudeMcpConfig(resolveClaudeDesktopConfigPath(home, env), serverPath, updatedConfigs);
-
-  const claudeCodeConfigPath = join(home, '.claude.json');
-  if (existsSync(claudeCodeConfigPath)) {
-    updateClaudeMcpConfig(claudeCodeConfigPath, serverPath, updatedConfigs);
+  const writes = new Map([
+    [pluginDest, stage => installDir(repoDir, stage, mode)],
+    [skillDest, stage => installSkillFolder(join(repoDir, 'skills', 'skillsearch'), stage, mode)],
+  ]);
+  for (const path of updatedConfigs) {
+    const config = readJsonSafe(path);
+    if (!config || typeof config !== 'object' || Array.isArray(config) ||
+        ('mcpServers' in config && (!config.mcpServers || typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers)))) {
+      throw new Error('Invalid MCP configuration: ' + path);
+    }
+    const json = JSON.stringify(upsertJsonMcpServer(config, serverPath), null, 2);
+    writes.set(path, stage => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(stage, json + '\n', { mode: existsSync(path) ? statSync(path).mode & 0o777 : 0o600 });
+    });
   }
+  const changes = [];
+  try {
+    for (const [path, prepare] of writes) {
+      const stage = path + '.' + randomUUID();
+      const change = { path, stage, backup: stage + '.old', saved: false, installed: false };
+      changes.push(change);
+      prepare(stage);
+    }
+    for (const path of updatedConfigs) backupOnce(path);
+    for (const change of changes) {
+      if (existsSync(change.path) || isSymlink(change.path)) {
+        renameSync(change.path, change.backup);
+        change.saved = true;
+      }
+      renameSync(change.stage, change.path);
+      change.installed = true;
+    }
+  } catch (error) {
+    for (const change of changes.reverse()) {
+      if (change.installed) rmSync(change.path, { recursive: true, force: true });
+      if (change.saved) renameSync(change.backup, change.path);
+    }
+    throw error;
+  } finally {
+    for (const change of changes) rmSync(change.stage, { recursive: true, force: true });
+  }
+  for (const change of changes) if (change.saved) rmSync(change.backup, { recursive: true, force: true });
 
   console.log(`${mode === 'symlink' ? 'Linked' : 'Installed'} Claude plugin & MCP Apps server -> ${pluginDest}`);
   console.log(`Installed Claude skill -> ${skillDest}`);
