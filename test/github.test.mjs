@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { scanInstalledSkills } from '../lib/installed-skills.mjs';
 import { test } from 'node:test';
-import { analyzeSkillStructure, buildFileTree, extractSkillDirs, parseSkillFrontmatter } from '../lib/frontmatter.mjs';
+import { analyzeScriptSignals, computeLineDiff, analyzeSkillStructure, buildFileTree, extractSkillDirs, parseSkillFrontmatter } from '../lib/frontmatter.mjs';
 import { createGitHubClient, validateOwnerRepo, validateRepoPath } from '../lib/github.mjs';
 import { createTokenStore, maskToken, resolveDataDir } from '../lib/token-store.mjs';
 import { startStandaloneServer } from '../sidecars/explorer/main.mjs';
@@ -406,4 +406,61 @@ test('supports trending day/week/month filters and manual cache-bypassing refres
   assert.match(queries[2].q, /react skill created:>=\d{4}-\d{2}-\d{2}$/);
   assert.match(queries[3].q, /react skill created:>=\d{4}-\d{2}-\d{2}$/);
   assert.notEqual(queries[2].q, queries[3].q);
+});
+
+test('script signals count matching lines, limit samples and ignore markdown', () => {
+  const source = 'curl https://example.com\nfetch(x)\nwget x\naxios.get(x)\nexec(x)\nprocess.env\nchmod 600';
+  const { signals } = analyzeScriptSignals(source, 'run.js');
+  assert.deepEqual(signals.map(row => row.kind), ['network', 'shell', 'env', 'filesystem']);
+  assert.deepEqual(signals[0], { kind: 'network', label: '外网请求', count: 4, lines: [1, 2, 3] });
+  assert.deepEqual(analyzeScriptSignals(source, 'guide.MDX').signals, []);
+  assert.deepEqual(analyzeScriptSignals('\n'.repeat(1500) + source).signals, []);
+});
+
+test('line diff preserves LCS positions and bounds long files', () => {
+  const result = computeLineDiff('one\ntwo\nthree\nfour', 'one\nthree\nnew\nfour');
+  assert.deepEqual(result.hunks.map(h => h.type), ['ctx', 'del', 'ctx', 'add', 'ctx']);
+  assert.deepEqual(result.hunks[2], { type: 'ctx', oldLine: 3, newLine: 2, text: 'three' });
+  assert.deepEqual([result.added, result.removed, result.unchanged], [1, 1, 3]);
+  assert.equal(computeLineDiff('', '').equal, true);
+  const prefix = 'same\n'.repeat(700);
+  const long = computeLineDiff(prefix + 'old', prefix + 'new', { maxLines: 2 });
+  assert.equal(long.truncated, true);
+  assert.deepEqual(long.hunks.map(h => h.type), ['del', 'add']);
+  assert.equal(long.unchanged, 700);
+});
+
+test('commit pins, API truncation, cached batch metadata and failed commit fallback', async () => {
+  const sha = 'ab'.repeat(20);
+  let commits = 0, reads = 0;
+  const client = createGitHubClient({
+    env: { GITHUB_TOKEN: 'test' }, tokenStore: { getToken: () => '' }, execGhImpl: noGh,
+    fetchImpl: async url => {
+      const { pathname } = new URL(url);
+      if (pathname.includes('/commits/')) {
+        commits++;
+        return pathname.endsWith('/bad') ? apiResponse({}, 404) : apiResponse({ sha });
+      }
+      if (pathname.includes('/git/trees/')) return apiResponse({ truncated: true, tree: [{ type: 'blob', path: 'SKILL.md' }] });
+      if (pathname.includes('/contents/')) {
+        reads++;
+        if (pathname.endsWith('/missing.md')) return apiResponse({}, 404);
+        return apiResponse(gitFile('---\nname: demo\n---\nfetch(x)'));
+      }
+      return apiResponse(repo('org/app'));
+    },
+  });
+  const detail = await client.inspectRepo('org', 'app', { pinCommit: true });
+  assert.deepEqual([detail.treeTruncated, detail.apiTreeTruncated, detail.displayTreeTruncated], [true, true, false]);
+  assert.equal(detail.shortSha, sha.slice(0, 7));
+  assert.equal(detail.initialFile.ref, sha);
+  const { items } = await client.readSkillMetaBatch('org', 'app', ['SKILL.md', 'missing.md'], { ref: sha });
+  assert.equal(items[0].frontmatter.name, 'demo');
+  assert.ok(items[1].error);
+  assert.equal(reads, 2);
+  await assert.rejects(client.readSkillMetaBatch('org', 'app', ['../x']), { status: 400 });
+  assert.equal((await client.inspectRepo('org', 'app', { ref: sha.toUpperCase() })).commitSha, sha);
+  assert.equal(commits, 1);
+  assert.equal((await client.inspectRepo('org', 'app', { ref: 'bad', pinCommit: true })).commitSha, '');
+  assert.equal((await client.readRepoFile('org', 'app', 'run.js')).signals[0].kind, 'network');
 });

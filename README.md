@@ -8,9 +8,10 @@
   - **Antigravity**：官方 Sidecar UI，支持左侧栏入口（`SIDECAR_UI_ENTRYPOINT_SIDEBAR` `/global`）与右侧辅助面板（`SIDECAR_UI_ENTRYPOINT_AUX_PANE` `/pane`），自动跟随宿主深浅色主题。
   - **Codex 桌面端**：通过官方本地插件市场（`.codex-plugin/plugin.json` + `.mcp.json`）与 MCP Apps `openai/ui` 扩展（`entrypoints: [{ type: "global" }, { type: "thread" }]`），直接挂载到 **Codex 左侧全局导航栏与对话面板**。
   - **Claude Desktop / Claude Code**：通过标准 **MCP Apps**（`ui://skillsearch/explorer`，`text/html;profile=mcp-app`，`io.modelcontextprotocol/ui`）与 `.claude-plugin/plugin.json` / `claude_desktop_config.json` 接入，提供对话内交互式沙箱预览界面与 Skill 联动（注：Claude 桌面端目前未向第三方公开常驻主左侧栏 Tab API，遵循官方 MCP Apps 规范，不修改任何客户端本体）。
-- **代码 + 仓库混合检索与有状态分页**：自动复用本机 `gh CLI` 登录态、`GITHUB_TOKEN` 或面板内保存的 Token，并行调用 GitHub Code Search（`filename:SKILL.md`）与 Repository Search，按查询缓冲溢出候选、跨页零重复，并展示命中片段与支持 `owner/repo` / GitHub URL 直达。
-- **多 Skill 深度探测、已安装感知与安全速览**：自动扫描本机已安装的 Skill（`~/.gemini/config/skills/`、`~/.codex/skills/`、`~/.claude/skills/` 与工作区 `.agents/skills/`），展示结构与脚本安全摘要胶囊、多 Skill 筛选框、零 `innerHTML` 增强 Markdown 渲染（任务清单、嵌套列表、代码块复制、可滚表格）与带行号源码视图。
-- **内置自动更新**：启动时后台节流检查 GitHub Releases 新版本并在顶栏提示；支持在设置面板或 `plugin.json` 配置更新源仓库，点击「一键更新」后下载校验并原子替换已安装副本（含失败自动回滚；开发 `--symlink` 软链接模式自动保护源码树并提示使用 `git pull`）。
+- **代码 + 仓库混合检索、热门榜单与中译英**：自动复用本机 `gh CLI` 登录态、`GITHUB_TOKEN` 或面板内保存的 Token，并行调用 GitHub Code Search（`filename:SKILL.md`）与 Repository Search，支持本日/本周/本月新热排序、手动刷新、空结果一键放宽周期、中译英检索与分类推荐胶囊、按需 AI 连接测试与服务商模板，以及 `owner/repo` / GitHub 深链接直达。
+- **沉浸式阅读、安全评估与版本锁定**：支持仓库内 Markdown 相对链接面板内直开（带返回上一文件与大纲目录）、多 Skill 仓库按需分批补全简介、Commit SHA 审查/安装版本锁定、脚本一键循环直达与中立源码行为信号定位、大仓库截断诚实提示，以及独立的「仅审查」与「安装作用域预选」接力。
+- **收藏夹、已安装管理与本地/远端 Diff**：独立持久化 Skill 粒度收藏夹与最近浏览（`0600` + 跨进程文件锁）；已安装抽屉按宿主（Antigravity / Codex / Claude / 当前项目）清晰标记与筛选，基于来源记录区分「已安装」与「本地同名」，支持面板内本地与上游 `SKILL.md` 逐行对比，以及用户手动触发的只读「贴合当前项目」技术栈推荐。
+- **多宿主直达与内置自动更新**：`skillsearch_open` 支持直达指定仓库/Skill/视图；启动时后台节流检查 GitHub Releases 新版本并在顶栏提示，点击「一键更新」后校验 SHA-256 并原子替换已安装副本（含失败自动回滚；开发 `--symlink` 软链接模式自动保护源码树）。
 
 ## 安装
 
@@ -66,7 +67,7 @@ node scripts/cli.mjs inspect anthropics/skills --preferred skills/pdf/SKILL.md
 ## 权限、隐私与卸载
 
 - **网络访问**：仅在搜索/查看/验证 Token/检查或下载更新时访问 `https://api.github.com`（与 GitHub Release 下载域名、头像 `https://avatars.githubusercontent.com`）。
-- **本地读写**：仅在用户保存设置时以 `0600` 权限写入插件数据目录 `settings.json`；本机 Skill 扫描为只读；不修改任何宿主客户端二进制或 `app.asar`。
+- **本地读写**：仅在用户保存设置、收藏夹或最近浏览时以 `0600` 权限写入插件数据目录 `settings.json` / `library.json`（含跨进程文件锁）；本机 Skill 与项目技术栈扫描均为只读；不修改任何宿主客户端二进制或 `app.asar`。
 - **卸载**：
 
 ```sh

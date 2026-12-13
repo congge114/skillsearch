@@ -279,7 +279,7 @@
     const text = String(raw ?? '').trim();
     if (!text || /\s/.test(text)) return null;
 
-    const urlMatch = /^https?:\/\/github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})(?:\/(tree|blob)\/([^/]+)(?:\/(.+))?)?\/?$/i.exec(text);
+    const urlMatch = /^https?:\/\/github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})(?:\/(tree|blob)\/([^/]+)(?:\/(.+))?)?\/?$/i.exec(text.split(/[?#]/)[0]);
     const shortMatch = urlMatch ? null : /^([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})$/.exec(text);
     const match = urlMatch || shortMatch;
     if (!match) return null;
@@ -287,12 +287,13 @@
     const owner = match[1];
     const repo = match[2].replace(/\.git$/i, '');
     if (owner === '.' || owner === '..' || repo === '.' || repo === '..') return null;
-    return {
-      owner,
-      repo,
-      ref: urlMatch?.[4] ? decodeURIComponent(urlMatch[4]) : '',
-      preferredPath: urlMatch?.[5] ? decodeURIComponent(urlMatch[5]).replace(/\/+$/, '') : '',
-    };
+    try {
+      const ref = decodeURIComponent(match[4] || '');
+      const preferredPath = decodeURIComponent(match[5] || '').replace(/\/+$/, '');
+      if ([ref, preferredPath].some(value => value && (/[\\\x00-\x1f]/.test(value) ||
+          value.split('/').some(part => !part || part === '.' || part === '..')))) return null;
+      return { owner, repo, ref, preferredPath, kind: match[3]?.toLowerCase() };
+    } catch { return null; }
   }
 
   function formatNumber(n) {
@@ -335,25 +336,53 @@
     }
   }
 
-  function getInstalledScopes(candidates) {
-    const map = state.installed?.byName;
-    if (!map) return [];
-    const scopes = new Set();
-    for (const raw of candidates) {
-      const key = String(raw || '').trim().toLowerCase();
-      if (!key) continue;
-      const hit = map[key];
-      if (Array.isArray(hit)) {
-        for (const s of hit) scopes.add(s);
-      }
-    }
-    return [...scopes];
+  function button(label, handler, className = 'btn btn-secondary xs') {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = className;
+    el.textContent = label;
+    el.addEventListener('click', handler);
+    return el;
   }
 
-  function formatInstalledLabel(scopes) {
-    if (!scopes.length) return '';
-    if (scopes.includes('workspace') && scopes.includes('global')) return '已安装·全局+项目';
-    return scopes.includes('workspace') ? '已安装·项目' : '已安装·全局';
+  function visible(id, show) {
+    $(id)?.classList.toggle('hidden', !show);
+  }
+
+  function hostLabel(skill) {
+    if (skill.scope === 'workspace' || skill.host === 'workspace') return '当前项目';
+    const host = String(skill.host || skill.hostName || '').toLowerCase();
+    const name = { antigravity: 'Antigravity', gemini: 'Antigravity', codex: 'Codex', claude: 'Claude' }[host];
+    return name ? name + ' · 全局' : '全局';
+  }
+
+  function matchInstalledSkill(repoFullName, candidateNames) {
+    const key = repoFullName?.toLowerCase();
+    const names = candidateNames.filter(Boolean).map(n => n.toLowerCase());
+    const hits = [state.installed.byRepo?.[key]].flat().filter(Boolean);
+    const byName = skill => [skill.name, skill.dirName].some(n => n && names.includes(n.toLowerCase()));
+    const confirmed = state.installed.skills.filter(skill =>
+      hits.length && (String(skill.sourceRepo || '').toLowerCase() === key ||
+        hits.some(h => (h.skillPath || h) === skill.skillPath)));
+    const local = confirmed.find(byName) || confirmed[0] ||
+      hits.find(h => h.skillPath) || state.installed.skills.find(byName);
+    if (hits.length) {
+      const host = local || (typeof hits[0] === 'string' ? { host: hits[0] } : hits[0]);
+      return { confirmed: true, local, label: '已安装 · ' + hostLabel(host) };
+    }
+    return local ? { sameName: true, local, label: '本地同名 · 点击查看' } : null;
+  }
+
+  let installedHost = '';
+  function showDrawer(name) {
+    for (const id of ['library', 'installed']) {
+      visible(id + '-drawer', id === name);
+      $(id + '-toggle-btn')?.setAttribute('aria-expanded', String(id === name));
+    }
+  }
+
+  function toggleDrawer(name) {
+    showDrawer($(name + '-drawer')?.classList.contains('hidden') ? name : '');
   }
 
   function extractRepoCandidateNames(item) {
@@ -381,6 +410,7 @@
       const data = await apiFetch(`/api/installed${queryStr ? `?${queryStr}` : ''}`);
       state.installed = {
         skills: Array.isArray(data.skills) ? data.skills : [],
+        byRepo: data.byRepo || {},
         byName: data.byName && typeof data.byName === 'object' ? data.byName : {},
       };
       renderInstalledControls();
@@ -397,15 +427,23 @@
   function renderInstalledControls() {
     const list = state.installed.skills || [];
     els.installedCount.textContent = String(list.length);
-    els.installedToggleBtn.classList.toggle('hidden', list.length === 0);
-    if (!list.length) {
-      els.installedDrawer.classList.add('hidden');
-      els.installedToggleBtn.setAttribute('aria-expanded', 'false');
-      return;
-    }
-
+    els.installedToggleBtn.classList.remove('hidden');
+    const hosts = [...new Set(list.map(hostLabel))];
+    if (list.length <= 4 || !hosts.includes(installedHost)) installedHost = '';
+    visible('installed-host-filters', list.length > 4);
+    $('installed-host-filters')?.replaceChildren(...['', ...hosts].map(host => {
+      const chip = button(host || '全部', () => {
+        installedHost = host;
+        renderInstalledControls();
+      });
+      chip.setAttribute('aria-pressed', String(installedHost === host));
+      return chip;
+    }));
+    const needle = $('installed-search-input')?.value.trim().toLowerCase() || '';
     const frag = document.createDocumentFragment();
     for (const skill of list) {
+      if (installedHost && hostLabel(skill) !== installedHost) continue;
+      if (![skill.name, skill.dirName, skill.description, skill.skillPath].join(' ').toLowerCase().includes(needle)) continue;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'installed-drawer-item';
@@ -417,7 +455,7 @@
 
       const scope = document.createElement('span');
       scope.className = 'installed-scope-tag';
-      scope.textContent = skill.scope === 'workspace' ? '项目' : '全局';
+      scope.textContent = hostLabel(skill);
 
       btn.append(name, scope);
       btn.addEventListener('click', () => {
@@ -427,7 +465,7 @@
       });
       frag.appendChild(btn);
     }
-    els.installedDrawer.replaceChildren(frag);
+    $('installed-list')?.replaceChildren(frag.childNodes.length ? frag : '暂无匹配的 Skill');
   }
 
   // ---------- Status / Categories / Hot Chips ----------
@@ -507,9 +545,9 @@
 
   // ---------- Search ----------
   const TRENDING_LABELS = {
-    'trending-day': '本日热门',
-    'trending-week': '本周热门',
-    'trending-month': '本月热门',
+    'trending-day': '本日新热',
+    'trending-week': '本周新热',
+    'trending-month': '本月新热',
   };
 
   function buildResultSummaryText(data) {
@@ -564,6 +602,8 @@
   }
 
   async function runSearch({ preserveExisting = false, rollback = null, refresh = false } = {}) {
+    clearTimeout(arrowTimer);
+    saveExplore();
     const seq = ++state.searchSeq;
     const keepList = preserveExisting && state.items.length > 0;
     state.isSearching = true;
@@ -635,6 +675,13 @@
       if (!state.items.length) {
         els.results.replaceChildren();
         els.pagination.classList.add('hidden');
+        const periods = [['trending-day'], ['trending-week', '放宽至本周热门'],
+          ['trending-month', '放宽至本月热门'], ['stars', '查看全部热门']];
+        const next = TRENDING_LABELS[state.sort] ? periods.slice(periods.findIndex(([sort]) => sort === state.sort) + 1) : [];
+        $('empty-widen-actions')?.replaceChildren(...next.map(([sort, label]) => button(label, () => {
+          els.sortSelect.value = sort;
+          els.sortSelect.dispatchEvent(new Event('change'));
+        })));
         els.listEmpty.classList.remove('hidden');
         return;
       }
@@ -731,6 +778,15 @@
       void runSearch({ preserveExisting: true });
     });
     actions.appendChild(rawBtn);
+    if (tr.suggestedCategory && tr.suggestedCategory !== state.category) {
+      const category = (state.status?.categories || DEFAULT_CATEGORIES).find(c => c.id === tr.suggestedCategory);
+      if (category) actions.append(button('切换到「' + category.label + '」分类', () => {
+        state.category = category.id;
+        syncCategorySelection(category.id);
+        state.page = 1;
+        void runSearch({ preserveExisting: true });
+      }));
+    }
 
     if (tr.method !== 'ai' && !state.aiStatus?.configured) {
       const cfgBtn = document.createElement('button');
@@ -789,11 +845,14 @@
       name.textContent = item.fullName;
       nameWrap.appendChild(name);
 
-      const installedScopes = getInstalledScopes(extractRepoCandidateNames(item));
-      if (installedScopes.length) {
-        const badge = document.createElement('span');
+      const match = matchInstalledSkill(item.fullName, extractRepoCandidateNames(item));
+      if (match) {
+        const badge = match.local ? button(match.label, event => {
+          event.stopPropagation();
+          void openInstalledSkill(match.local);
+        }) : document.createElement('span');
         badge.className = 'installed-badge';
-        badge.textContent = formatInstalledLabel(installedScopes);
+        badge.textContent = match.label;
         nameWrap.appendChild(badge);
       }
 
@@ -890,7 +949,58 @@
   }
 
   // ---------- Repo Inspection ----------
+  const repoCache = new Map();
+  const fileCache = new Map();
+  const fileNavStack = [];
+  let listScroll = 0;
+  let listFocus = '';
+  let arrowTimer;
+  let cacheGeneration = 0;
+
+  function remember(cache, key, value, max) {
+    cache.delete(key);
+    cache.set(key, value);
+    if (cache.size > max) cache.delete(cache.keys().next().value);
+    return value;
+  }
+
+  function saveExplore() {
+    const { query, category, sort, page, selectedRepoKey } = state;
+    try {
+      sessionStorage.setItem('skillsearch:explore', JSON.stringify({ query, category, sort, page, selectedRepoKey }));
+    } catch { /* Host storage can be disabled. */ }
+  }
+
+  function restoreExplore() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('skillsearch:explore'));
+      if (!saved || typeof saved.query !== 'string') return;
+      state.query = els.searchInput.value = saved.query;
+      els.clearBtn.classList.toggle('hidden', !saved.query);
+      if (DEFAULT_CATEGORIES.some(c => c.id === saved.category)) state.category = saved.category;
+      if ([...els.sortSelect.options].some(o => o.value === saved.sort)) state.sort = els.sortSelect.value = saved.sort;
+      if (Number.isSafeInteger(saved.page) && saved.page > 0) state.page = saved.page;
+      const key = saved.selectedRepoKey;
+      if (typeof key === 'string' && parseDirectRepoInput(key)) state.selectedRepoKey = key;
+      else if (typeof key === 'string' && key.startsWith('local:')) state.selectedRepoKey = key;
+    } catch { /* Ignore inaccessible or malformed state. */ }
+  }
+
+  function enterDetail(key) {
+    clearTimeout(arrowTimer);
+    if (els.app.dataset.view !== 'detail' || isWideWorkspace()) {
+      listScroll = els.paneList.scrollTop;
+      listFocus = key.startsWith('local:') ? document.activeElement?.closest('.repo-row')?.dataset.repo || state.selectedRepoKey : key;
+    }
+    state.fileSeq++;
+    fileNavStack.length = 0;
+    state.selectedRepoKey = key;
+    saveExplore();
+  }
+
   function resetFileViewerState() {
+    for (const id of ['toc-details', 'script-signals-bar', 'diff-panel']) visible(id, false);
+    updateFileNav();
     state.fileDetail = null;
     state.aiSummarySeq++;
     els.aiSummaryBtn.disabled = false;
@@ -911,7 +1021,7 @@
   async function openInstalledSkill(skill) {
     if (!skill?.skillPath) return;
     const key = `local:${skill.skillPath}`;
-    state.selectedRepoKey = key;
+    enterDetail(key);
     state.selectedRepoRef = '';
     state.selectedPreferredPath = '';
     state.repoDetail = null;
@@ -975,9 +1085,12 @@
     }
   }
 
-  async function openRepo(owner, repo, preferredSkillPath = '', ref = '') {
+  async function openRepo(owner, repo, preferredSkillPath = '', ref = '', kind = '') {
     const key = `${owner}/${repo}`;
-    state.selectedRepoKey = key;
+    const cacheKey = [key, ref, preferredSkillPath].join('|');
+    const cached = repoCache.get(cacheKey);
+    const generation = cacheGeneration;
+    enterDetail(key);
     state.selectedRepoRef = ref;
     state.selectedPreferredPath = preferredSkillPath;
     state.repoDetail = null;
@@ -996,16 +1109,37 @@
     els.inspectorEmpty.classList.add('hidden');
     els.inspectorError.classList.add('hidden');
     els.inspectorContent.classList.add('hidden');
-    els.inspectorLoading.classList.remove('hidden');
+    els.inspectorLoading.classList.toggle('hidden', !!cached);
 
     try {
-      const params = new URLSearchParams({ owner, repo });
-      if (ref) params.set('ref', ref);
-      if (preferredSkillPath) params.set('preferredPath', preferredSkillPath);
-
-      const detail = await apiFetch(`/api/repo?${params}`);
-      if (seq !== state.repoSeq) return;
-
+      let detail = cached;
+      let tries = 0;
+      while (!detail && tries++ < 4) {
+        const params = new URLSearchParams({ owner, repo, pinCommit: '1' });
+        if (ref) params.set('ref', ref);
+        if (preferredSkillPath) params.set('preferredPath', preferredSkillPath);
+        try {
+          detail = await apiFetch(`/api/repo?${params}`);
+        } catch (error) {
+          // GitHub URLs do not delimit branch names containing slashes.
+          if (seq !== state.repoSeq) return;
+          if (!kind || error.status !== 404 || !preferredSkillPath || tries >= 4) throw error;
+          const [part, ...rest] = preferredSkillPath.split('/');
+          if (!rest.length && kind === 'blob') throw error;
+          ref += '/' + part;
+          preferredSkillPath = rest.join('/');
+        }
+        if (seq !== state.repoSeq) return;
+      }
+      if (generation === cacheGeneration) remember(repoCache, cacheKey, detail, 25);
+      if (kind && detail.ref?.startsWith(ref + '/')) {
+        const suffix = detail.ref.slice(ref.length + 1);
+        if (preferredSkillPath === suffix || preferredSkillPath.startsWith(suffix + '/')) {
+          preferredSkillPath = preferredSkillPath.slice(suffix.length + 1);
+        }
+      }
+      state.selectedRepoRef = detail.ref || ref;
+      state.selectedPreferredPath = preferredSkillPath;
       state.repoDetail = detail;
       if (detail.rateLimit && state.status) {
         state.status = { ...state.status, rateLimit: detail.rateLimit };
@@ -1019,6 +1153,10 @@
       renderRepoHeader(detail);
 
       const skills = detail.skills || [];
+      if (kind === 'tree' && preferredSkillPath) {
+        const nested = skills.find(s => s.skillFilePath.startsWith(preferredSkillPath + '/'));
+        preferredSkillPath = nested?.skillFilePath || '';
+      }
       let initialSkillIndex = 0;
       if (preferredSkillPath) {
         const idx = skills.findIndex(s =>
@@ -1033,6 +1171,7 @@
       renderSafetyStrip(detail);
       syncAgentActionButtons(detail);
       renderSkillsSection(skills);
+      recordRecent();
       renderTreeScopeButtons();
       renderFileTree();
 
@@ -1092,7 +1231,7 @@
       els.repoLink.removeAttribute('href');
       els.repoLink.style.pointerEvents = 'none';
     }
-    els.repoRef.textContent = detail.ref || detail.defaultBranch || 'main';
+    els.repoRef.textContent = detail.shortSha ? `${detail.ref} · @${detail.shortSha}` : detail.ref || detail.defaultBranch || 'main';
     els.repoDesc.textContent = detail.description || (detail.local ? '本地已安装 Skill，下方展示解释摘要与 SKILL.md 正文。' : '该仓库暂无简介。');
 
     els.repoStats.replaceChildren();
@@ -1117,6 +1256,40 @@
     return detail.skills[state.activeSkillIndex] || null;
   }
 
+  function currentMatch(detail) {
+    const skill = getActiveSkill(detail);
+    return !detail.local && matchInstalledSkill(detail.fullName,
+      [skill?.frontmatter?.name, skill?.dirName, detail.repo]);
+  }
+
+  function isScript(node) {
+    return node.isScript || /\.(sh|bash|zsh|py|[cm]?js|ts|rb|ps1|bat|cmd|pl)$/i.test(node.path) ||
+      (/(?:^|\/)scripts\//i.test(node.path) && !/\.(?:md|mdx|txt|json|yaml|yml|toml|lock|csv|svg|png|jpe?g|webp|gif|pdf)$/i.test(node.path));
+  }
+
+  function jumpScript(detail, skill, summary) {
+    const prefix = skill?.skillDir ? skill.skillDir + '/' : '';
+    const fromSummary = (summary?.scriptFiles || []).map(p => prefix + p);
+    const fromTree = [];
+    function collect(nodes) {
+      for (const node of nodes || []) {
+        if (node.children) collect(node.children);
+        else if (isScript(node)) fromTree.push(node.path);
+      }
+    }
+    collect(skill?.tree || detail.tree);
+    const scripts = [...new Set([...fromSummary, ...fromTree])];
+    if (!scripts.length) {
+      showToast('当前文件清单未包含脚本路径');
+      return;
+    }
+    const currentIdx = scripts.indexOf(state.activeFilePath);
+    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % scripts.length : 0;
+    const target = scripts[nextIdx];
+    if (scripts.length > 1) showToast(`查看脚本 ${nextIdx + 1}/${scripts.length}：${target}`);
+    void openFile(target);
+  }
+
   function renderSafetyStrip(detail) {
     els.repoSafetyStrip.replaceChildren();
     const activeSkill = getActiveSkill(detail);
@@ -1125,11 +1298,15 @@
 
     if (!activeSkill) {
       chips.push({ text: '未检测到 SKILL.md（仅支持仓库审查）', tone: 'warn' });
-    } else if (summary) {
+    }
+    if (detail.apiTreeTruncated && !summary?.hasScripts) {
+      chips.push({ text: '当前范围未见脚本 · 文件清单未全量返回', tone: 'warn' });
+    }
+    if (summary) {
       if (summary.hasScripts) {
         const exts = summary.scriptExts?.length ? ` (${summary.scriptExts.join(' / ')})` : '';
-        chips.push({ text: `含 ${summary.scriptCount} 个可执行脚本${exts}`, tone: 'warn' });
-      } else {
+        chips.push({ text: `含 ${summary.scriptCount} 个可执行脚本${exts}`, tone: 'warn', action: () => jumpScript(detail, activeSkill, summary) });
+      } else if (activeSkill && !detail.apiTreeTruncated) {
         chips.push({ text: '纯文档 SKILL.md（无脚本）', tone: 'ok' });
       }
       if (summary.hasHooks) {
@@ -1144,14 +1321,14 @@
       chips.push({ text: `${summary.fileCount} 个文件`, tone: '' });
     }
 
-    const installedScopes = getInstalledScopes([
-      activeSkill?.frontmatter?.name,
-      activeSkill?.dirName,
-      detail.repo,
-    ]);
-    if (installedScopes.length) {
-      chips.push({ text: formatInstalledLabel(installedScopes), tone: 'ok' });
-    }
+    const match = currentMatch(detail);
+    if (match) chips.push({ text: match.label, tone: match.confirmed ? 'ok' : 'info',
+      action: match.local && (() => openInstalledSkill(match.local)) });
+    visible('diff-local-btn', detail.local ? !!detail.sourceRepo : !!match?.local && !!activeSkill);
+    if ($('diff-local-btn')) $('diff-local-btn').textContent = detail.local ? '对比上游仓库' : '与本地对比';
+    visible('install-scope-select', !detail.local && !!activeSkill);
+    visible('copy-ref-btn', !detail.local);
+    renderBookmark();
 
     if (!chips.length) {
       els.repoSafetyStrip.classList.add('hidden');
@@ -1159,7 +1336,7 @@
     }
 
     for (const chip of chips) {
-      const span = document.createElement('span');
+      const span = chip.action ? button(chip.text, chip.action) : document.createElement('span');
       span.className = `safety-chip${chip.tone ? ` ${chip.tone}` : ''}`;
       span.textContent = chip.text;
       els.repoSafetyStrip.appendChild(span);
@@ -1177,7 +1354,7 @@
     if (detail?.local) {
       els.sendAgentBtn.classList.remove('btn-primary');
       els.sendAgentBtn.classList.add('btn-secondary');
-      els.sendAgentBtn.textContent = '在 GitHub 搜同名';
+      els.sendAgentBtn.textContent = detail.sourceRepo ? '打开上游仓库' : '在 GitHub 搜同名';
       els.sendAgentBtn.title = '在 GitHub 上搜索该 Skill 的上游仓库';
       els.copyPromptBtn.classList.add('hidden');
       els.copySkillBtn.textContent = '复制本地路径';
@@ -1206,6 +1383,44 @@
     els.copySkillBtn.textContent = '复制链接';
   }
 
+  let metaSeq = -1;
+  let metaProgress = '';
+  const needsMeta = skill => !skill.hasFrontmatter && !skill.frontmatterError && !skill.metaFetched;
+
+  async function loadSkillsMeta() {
+    const d = state.repoDetail;
+    const seq = state.repoSeq;
+    if (!d || d.local || metaSeq === seq) return;
+    const pending = (d.skills || []).filter(needsMeta);
+    if (!pending.length) return;
+    metaSeq = seq;
+    try {
+      for (let i = 0; i < pending.length; i += 10) {
+        metaProgress = '补全中 ' + i + ' / ' + pending.length;
+        renderSkillsSection(d.skills);
+        const batch = pending.slice(i, i + 10);
+        const paths = batch.map(s => s.skillFilePath);
+        const data = await postJson('/api/repo/skills_meta', {
+          owner: d.owner, repo: d.repo, ref: d.commitSha || d.ref, paths,
+        });
+        if (seq !== state.repoSeq) return;
+        for (const item of data.skills || data.items || []) {
+          const skill = batch.find(s => s.skillFilePath === (item.skillFilePath || item.path));
+          if (skill) Object.assign(skill, { frontmatter: item.frontmatter, hasFrontmatter: item.hasFrontmatter,
+            frontmatterError: item.frontmatterError || item.error, metaFetched: true });
+        }
+      }
+    } catch (error) {
+      if (seq === state.repoSeq) showToast(error.message);
+    } finally {
+      if (seq === state.repoSeq) {
+        metaSeq = -1;
+        renderSkillsSection(d.skills);
+        renderSafetyStrip(d);
+      }
+    }
+  }
+
   function renderSkillsSection(skills) {
     els.skillsStrip.replaceChildren();
     if (!skills.length) {
@@ -1214,7 +1429,9 @@
     }
     els.skillsSection.classList.remove('hidden');
 
-    const showFilter = skills.length > 5;
+    const showFilter = skills.length > 4;
+    visible('load-all-skills-btn', showFilter);
+    if ($('load-all-skills-btn')) $('load-all-skills-btn').disabled = metaSeq === state.repoSeq || !skills.some(needsMeta);
     els.skillsToolbar.classList.toggle('hidden', !showFilter);
 
     const needle = state.skillFilter.trim().toLowerCase();
@@ -1240,11 +1457,11 @@
       name.textContent = displayName;
       top.appendChild(name);
 
-      const scopes = getInstalledScopes([skill.frontmatter?.name, skill.dirName]);
-      if (scopes.length) {
+      const match = matchInstalledSkill(state.repoDetail?.fullName, [skill.frontmatter?.name, skill.dirName]);
+      if (match) {
         const badge = document.createElement('span');
         badge.className = 'installed-badge';
-        badge.textContent = '已装';
+        badge.textContent = match.confirmed ? match.label : '本地同名';
         top.appendChild(badge);
       }
 
@@ -1255,6 +1472,8 @@
       btn.append(top, path);
       btn.addEventListener('click', () => {
         state.activeSkillIndex = idx;
+        fileNavStack.length = 0;
+        recordRecent();
         if (skill.skillDir) state.treeScope = 'skill';
         renderSafetyStrip(state.repoDetail);
         syncAgentActionButtons(state.repoDetail);
@@ -1267,7 +1486,7 @@
     });
 
     if (showFilter) {
-      els.skillsCount.textContent = needle
+      els.skillsCount.textContent = metaSeq === state.repoSeq ? metaProgress : needle
         ? `匹配 ${matchedCount} / ${skills.length}`
         : `共 ${skills.length} 个 Skill`;
     }
@@ -1295,8 +1514,8 @@
     const useSkillTree = state.treeScope === 'skill' && activeSkill?.skillDir;
     const nodes = useSkillTree ? activeSkill.tree : detail.tree;
 
-    if (!useSkillTree && detail.treeTruncated) {
-      els.treeNote.textContent = '仓库文件较多，仅展示前 600 项；可在上方切换单个 Skill 查看完整子目录。';
+    if (detail.apiTreeTruncated || (!useSkillTree && detail.displayTreeTruncated)) {
+      els.treeNote.textContent = detail.apiTreeTruncated ? '文件清单未全量返回' : '仅展示前 600 项（全部文件已纳入结构检查）';
       els.treeNote.classList.remove('hidden');
     } else if (!detail.skills?.length) {
       els.treeNote.textContent = '该仓库根目录及子目录中未检测到 SKILL.md，可浏览全部文件确认结构。';
@@ -1344,6 +1563,7 @@
         btn.type = 'button';
         btn.role = 'treeitem';
         btn.className = 'tree-node';
+        if (isScript(node)) btn.classList.add('script-file');
         if (node.isSkillFile) btn.classList.add('skill-file');
         if (node.path === state.activeFilePath) btn.classList.add('active');
         btn.dataset.path = node.path;
@@ -1359,6 +1579,8 @@
   function applyLoadedFile(file) {
     state.activeFilePath = file.path;
     state.fileDetail = file;
+    updateFileNav();
+    renderSignals(file);
     els.filePath.textContent = file.path;
     els.fileLoading.classList.add('hidden');
     els.fileError.classList.add('hidden');
@@ -1396,11 +1618,40 @@
     }
   }
 
-  async function openFile(filePath) {
+  function skillPath() {
+    return getActiveSkill()?.skillFilePath || (state.repoDetail?.local ? 'SKILL.md' : '');
+  }
+
+  function updateFileNav() {
+    visible('file-back-btn', fileNavStack.length > 0);
+    visible('back-skill-btn', !!skillPath() && state.activeFilePath !== skillPath());
+  }
+
+  function renderToc(toc) {
+    visible('toc-details', toc.length >= 4);
+    if ($('toc-details')) $('toc-details').open = false;
+    $('toc-list')?.replaceChildren(...toc.map(({ id, level, text }) => {
+      const link = button(text, () => {
+        if ($('toc-details')) $('toc-details').open = false;
+        $(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 'btn btn-ghost xs');
+      link.style.paddingInlineStart = level * 10 + 'px';
+      return link;
+    }));
+  }
+
+  async function openFile(filePath, back = null) {
     const detail = state.repoDetail;
     if (!detail || !filePath) return;
 
     const targetRepoKey = detail.local ? `local:${detail.skillPath}` : `${detail.owner}/${detail.repo}`;
+    if (!back && state.fileDetail && state.activeFilePath !== filePath) {
+      fileNavStack.push({ path: state.activeFilePath, scrollTop: els.filePreview.scrollTop });
+      if (fileNavStack.length > 20) fileNavStack.shift();
+    }
+    const ref = detail.commitSha || detail.ref || '';
+    const key = [targetRepoKey, ref, filePath].join('|');
+    const generation = cacheGeneration;
     state.activeFilePath = filePath;
     for (const node of els.fileTree.querySelectorAll('.tree-node')) {
       node.classList.toggle('active', node.dataset.path === filePath);
@@ -1409,7 +1660,8 @@
     const seq = ++state.fileSeq;
     els.filePath.textContent = filePath;
     resetFileViewerState();
-    els.fileLoading.classList.remove('hidden');
+    const cached = fileCache.get(key) || (detail.initialFile?.path === filePath ? detail.initialFile : null);
+    els.fileLoading.classList.toggle('hidden', !!cached);
 
     const isStale = () =>
       seq !== state.fileSeq ||
@@ -1417,17 +1669,17 @@
       state.activeFilePath !== filePath;
 
     try {
-      let file;
-      if (detail.local) {
+      let file = cached;
+      if (!file && detail.local) {
         const params = new URLSearchParams({ skillPath: detail.skillPath, path: filePath });
         if (state.workspaceUris.length) params.set('workspaceUris', JSON.stringify(state.workspaceUris));
         file = await apiFetch(`/api/installed/file?${params}`);
-      } else {
+      } else if (!file) {
         const params = new URLSearchParams({
           owner: detail.owner,
           repo: detail.repo,
           path: filePath,
-          ref: detail.ref || '',
+          ref,
         });
         file = await apiFetch(`/api/file?${params}`);
       }
@@ -1438,7 +1690,9 @@
         renderStatusPill(state.status);
       }
 
+      if (generation === cacheGeneration) remember(fileCache, key, file, 60);
       applyLoadedFile(file);
+      els.filePreview.scrollTop = back?.scrollTop || 0;
     } catch (error) {
       if (isStale()) return;
       els.fileLoading.classList.add('hidden');
@@ -1448,6 +1702,7 @@
   }
 
   function renderFileBody(file, isMd) {
+    visible('toc-details', false);
     els.frontmatterCard.replaceChildren();
     els.filePreview.replaceChildren();
 
@@ -1500,11 +1755,17 @@
       const container = document.createElement('div');
       container.className = 'md-view';
       const mdText = file.hasFrontmatter ? file.body : file.content;
+      const toc = [];
       container.appendChild(renderMarkdownToFragment(mdText, {
         owner: state.repoDetail?.owner,
         repo: state.repoDetail?.repo,
-        ref: state.repoDetail?.ref,
+        ref: state.repoDetail?.commitSha || state.repoDetail?.ref,
+        local: state.repoDetail?.local,
+        currentPath: file.path,
+        onInternalLink: path => openFile(path),
+        toc,
       }));
+      renderToc(toc);
       els.filePreview.appendChild(container);
     } else {
       renderRawCode(file.content || '');
@@ -1539,13 +1800,14 @@
     const detail = state.repoDetail;
     if (!detail) return { prompt: '', title: '', hasSkill: false };
     const activeSkill = getActiveSkill(detail);
-    const branch = detail.ref || detail.defaultBranch || 'main';
+    const branch = detail.commitSha || detail.ref || detail.defaultBranch || 'main';
 
     if (!activeSkill?.skillFilePath) {
       const lines = [
         '请帮我审查这个 GitHub 仓库（SkillSearch 未在其中自动检测到标准的 SKILL.md）：',
-        `- 仓库：https://github.com/${detail.fullName} (分支: ${branch})`,
+        `- 仓库：https://github.com/${detail.fullName} (版本: ${branch})`,
       ];
+      if (detail.apiTreeTruncated) lines.push('文件清单未全量返回，请检查剩余文件。');
       if (state.activeFilePath) {
         lines.push(`- 当前查看文件：${state.activeFilePath}`);
       }
@@ -1565,7 +1827,7 @@
     const skillName = activeSkill.frontmatter?.name || activeSkill.dirName || detail.repo;
     const lines = [
       '请帮我审查并安装这个 GitHub Skill：',
-      `- 仓库：https://github.com/${detail.fullName} (分支: ${branch})`,
+      `- 仓库：https://github.com/${detail.fullName} (版本: ${branch})`,
       `- Skill 名称：${skillName}`,
       `- Skill 路径：${skillPath}${skillDir ? `（目录：${skillDir}/）` : '（仓库根目录）'}`,
     ];
@@ -1581,12 +1843,29 @@
       : hostName.includes('claude')
         ? '~/.claude/skills/'
         : '~/.gemini/config/skills/';
-    lines.push(`请先确认其中的脚本与说明没有安全风险，再询问我安装到全局（${globalPathHint}）还是当前项目（.agents/skills/）。`);
+    const scopes = {
+      ask: '先询问我安装到全局还是当前项目。',
+      global: '安装到当前宿主全局目录 ' + globalPathHint,
+      workspace: '安装到当前项目 .agents/skills/',
+      all: '分别安装到 Antigravity ~/.gemini/config/skills/、Codex ~/.codex/skills/ 和 Claude ~/.claude/skills/',
+    };
+    if (detail.apiTreeTruncated) lines.push('文件清单未全量返回，请检查剩余文件。');
+    lines.push('审查与安装须使用上述同一版本，发现风险请先告知我。', scopes[$('install-scope-select')?.value] || scopes.ask,
+      '安装后在每个 Skill 目录写入 .skillsearch-source.json，记录 sourceRepo、skillFilePath、ref 和 commitSha。');
     return {
       prompt: lines.join('\n'),
       title: `安装 Skill: ${skillName}`,
       hasSkill: true,
     };
+  }
+
+  function buildReviewOnlyPrompt() {
+    const d = state.repoDetail;
+    if (!d) return '';
+    const target = d.local ? d.skillPath : d.fullName + '@' + (d.commitSha || d.ref);
+    return ['仅审查，禁止安装、执行脚本或修改文件。请说明用途、依赖、风险和适用性。',
+      target, getActiveSkill()?.skillFilePath || state.activeFilePath,
+      d.apiTreeTruncated ? '文件清单未全量返回，请检查剩余文件。' : ''].join('\n');
   }
 
   async function dispatchToAgent({ prompt, title, button, toastCurrent, toastNew, toastFallback, toastCopy }) {
@@ -1631,6 +1910,12 @@
 
   async function sendToAgent() {
     if (state.repoDetail?.local) {
+      if (state.repoDetail.sourceRepo) {
+        const source = upstream(state.repoDetail);
+        if (source) await openRepo(source.owner, source.repo, source.path, source.ref);
+        else showToast('上游仓库信息不完整');
+        return;
+      }
       triggerQuickSearch(state.repoDetail.repo || state.repoDetail.fullName);
       return;
     }
@@ -1654,7 +1939,7 @@
     const targetPath = state.fileDetail?.path || activeSkill?.skillFilePath || state.activeFilePath || 'SKILL.md';
     const locationLine = detail.local
       ? `- 本地路径：${detail.skillPath}/${targetPath}`
-      : `- 仓库：https://github.com/${detail.fullName} (分支: ${detail.ref || detail.defaultBranch || 'main'})\n- 文件：${targetPath}`;
+      : `- 仓库：https://github.com/${detail.fullName} (版本: ${detail.commitSha || detail.ref || detail.defaultBranch || 'main'})\n- 文件：${targetPath}`;
     return [
       `请用简洁中文为我介绍一下这个 Skill（3–5 句话即可，不要安装）：`,
       locationLine,
@@ -1783,7 +2068,7 @@
       const res = await postJson('/api/ai/summarize', {
         owner: detail.owner,
         repo: detail.repo,
-        ref: detail.ref || detail.defaultBranch || '',
+        ref: detail.commitSha || detail.ref || detail.defaultBranch || '',
         path: targetPath,
         skillName: activeSkill?.frontmatter?.name || activeSkill?.dirName || detail.repo,
         description: detail.description || '',
@@ -2059,6 +2344,266 @@
     }
   }
 
+  const library = { bookmarks: [], recent: [] };
+  let libraryTab = 'bookmarks';
+  let librarySeq = 0;
+
+  function remoteEntry() {
+    const d = state.repoDetail;
+    const sp = skillPath();
+    if (!d || d.local || !sp) return null;
+    const active = getActiveSkill(d);
+    const skillName = active?.frontmatter?.name || active?.dirName || d.repo;
+    return {
+      owner: d.owner,
+      repo: d.repo,
+      fullName: d.fullName,
+      ref: d.ref || '',
+      commitSha: d.commitSha || '',
+      skillFilePath: sp,
+      skillPath: sp,
+      path: sp,
+      name: skillName,
+      skillName,
+      description: active?.frontmatter?.description || d.description || '',
+      stars: d.stars ?? 0,
+    };
+  }
+
+  function entryPath(entry) {
+    return entry.skillFilePath || entry.skillPath || entry.path || entry.preferredPath || '';
+  }
+
+  function renderBookmark() {
+    const entry = remoteEntry();
+    const star = $('bookmark-btn');
+    visible('bookmark-btn', !!entry);
+    if (!entry || !star) return;
+    const targetRepo = entry.fullName.toLowerCase();
+    const targetPath = entry.skillFilePath.toLowerCase();
+    const saved = library.bookmarks.some(b =>
+      (b.fullName || b.owner + '/' + b.repo).toLowerCase() === targetRepo &&
+      entryPath(b).toLowerCase() === targetPath);
+    star.textContent = saved ? '★ 已收藏' : '☆ 收藏';
+    star.setAttribute('aria-pressed', String(saved));
+  }
+
+  function renderLibrary() {
+    const recent = libraryTab === 'recent';
+    $('library-stars')?.setAttribute('aria-pressed', String(!recent));
+    $('library-recent')?.setAttribute('aria-pressed', String(recent));
+    visible('clear-recent', recent && library.recent.length > 0);
+    if ($('library-count')) $('library-count').textContent = String(library.bookmarks.length);
+    const items = library[libraryTab].map(entry => {
+      const fullName = entry.fullName || entry.owner + '/' + entry.repo;
+      const [owner, repo] = fullName.split('/');
+      const path = entryPath(entry);
+      const item = button(fullName + ' · ' + path, () => {
+        showDrawer('');
+        void openRepo(owner, repo, path, entry.ref || '');
+      }, 'installed-drawer-item');
+      item.title = item.textContent;
+      return item;
+    });
+    $('library-list')?.replaceChildren(...(items.length ? items : [recent ? '暂无浏览记录' : '暂无收藏']));
+    renderBookmark();
+  }
+
+  async function loadLibrary() {
+    const seq = ++librarySeq;
+    const data = await apiFetch('/api/library');
+    if (seq !== librarySeq) return;
+    library.bookmarks = data.bookmarks || [];
+    library.recent = data.recent || data.recents || [];
+    renderLibrary();
+  }
+
+  function recordRecent() {
+    const entry = remoteEntry();
+    if (entry) void postJson('/api/recent', entry).then(loadLibrary).catch(() => {});
+  }
+
+  function upstream(detail) {
+    const src = detail.sourceRepo;
+    const parsed = typeof src === 'string' ? parseDirectRepoInput(src) : src;
+    if (!parsed?.owner || !parsed.repo) return null;
+    return { owner: parsed.owner, repo: parsed.repo, ref: detail.sourceRef || parsed.ref || '',
+      path: detail.sourceSkillPath || detail.sourcePath || entryPath(parsed) || 'SKILL.md' };
+  }
+
+  async function compareLocal() {
+    const d = state.repoDetail;
+    const panel = $('diff-panel');
+    if (!d || !panel) return;
+    const local = d.local ? d : currentMatch(d)?.local;
+    const remote = d.local ? upstream(d) : remoteEntry();
+    if (!local || !remote) return showToast('缺少本地或上游 Skill 路径');
+    const seq = state.fileSeq;
+    const data = await postJson('/api/installed/diff', {
+      skillPath: local.skillPath, localSkillPath: local.skillPath, workspaceUris: state.workspaceUris,
+      owner: remote.owner, repo: remote.repo, ref: remote.commitSha || remote.ref,
+      path: remote.path, remotePath: remote.path,
+    });
+    if (seq !== state.fileSeq) return;
+    const diff = data.diff || data;
+    const rows = Array.isArray(diff) ? diff : diff.hunks || diff.lines || diff.rows || [];
+    const body = document.createElement('pre');
+    body.tabIndex = 0;
+    let oldLine = 0, newLine = 0, added = 0, removed = 0;
+    for (const line of rows) {
+      const type = line.type || line.op || line.kind;
+      const add = ['+', 'add', 'added', 'insert'].includes(type);
+      const del = ['-', 'del', 'remove', 'removed', 'delete'].includes(type);
+      if (add) added++;
+      if (del) removed++;
+      const row = document.createElement('span');
+      row.className = add ? 'diff-add' : del ? 'diff-del' : 'diff-ctx';
+      const left = add ? '' : ++oldLine;
+      const right = del ? '' : ++newLine;
+      row.textContent = [line.oldLine ?? line.oldNo ?? left, line.newLine ?? line.newNo ?? right]
+        .map(n => String(n == null ? '' : n).padStart(5)).join(' ') + (add ? ' + ' : del ? ' - ' : '   ') + (line.text ?? line.content ?? '');
+      body.append(row);
+    }
+    const stats = diff.stats || data.stats || diff;
+    const totalAdded = stats.additions ?? stats.added ?? added;
+    const totalRemoved = stats.deletions ?? stats.removed ?? removed;
+    const badge = document.createElement('span');
+    badge.className = 'ref-chip';
+    badge.textContent = diff.equal
+      ? `本地与远端一致（${diff.localPath || 'SKILL.md'}）`
+      : '本地 → 远端  +' + totalAdded + '  −' + totalRemoved + (diff.truncated || data.truncated ? ' · 部分差异' : '');
+    panel.replaceChildren(badge, button('关闭', () => visible('diff-panel', false)), body);
+    visible('diff-panel', true);
+    panel.scrollIntoView({ block: 'nearest' });
+  }
+
+  function renderSignals(file) {
+    const bar = $('script-signals-bar');
+    if (!bar || !file.signals?.length) return;
+    bar.replaceChildren();
+    for (const signal of file.signals) {
+      const pill = document.createElement('span');
+      const lines = signal.lines || signal.lineNumbers || [];
+      pill.textContent = (signal.label || signal.type) + ' ×' + (signal.count ?? lines.length);
+      for (const line of lines) {
+        const n = Number(line.line || line);
+        if (!Number.isInteger(n) || n < 1) continue;
+        pill.append(button('L' + n, () => {
+          if (!els.filePreview.querySelector('.code-table')) setMdMode('raw');
+          const row = els.filePreview.querySelectorAll('.code-table tr')[n - 1];
+          els.filePreview.querySelector('.signal-hit')?.classList.remove('signal-hit');
+          row?.classList.add('signal-hit');
+          row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }, 'md-internal-link'));
+      }
+      bar.append(pill);
+    }
+    visible('script-signals-bar', true);
+  }
+
+  async function recommendWorkspace() {
+    if (!state.workspaceUris.length) return showToast('当前宿主未提供工作区路径，无法探测项目技术栈');
+    const params = new URLSearchParams({ workspaceUris: JSON.stringify(state.workspaceUris) });
+    const data = await apiFetch('/api/workspace/recommend?' + params);
+    const chips = data.recommendations || data.suggestions || data.stacks || data.chips || [];
+    if (!chips.length) return showToast('未检测到可推荐的项目技术栈');
+    $('workspace-rec-bar')?.replaceChildren(...chips.map(item => {
+      const term = item.query || item.keyword || item.label || item;
+      return button(item.label || term, () => {
+        if (item.category) syncCategorySelection(state.category = item.category);
+        triggerQuickSearch(term);
+      });
+    }), button('收起', () => visible('workspace-rec-bar', false), 'btn btn-ghost xs'));
+    visible('workspace-rec-bar', true);
+  }
+
+  function onClick(id, action) {
+    $(id)?.addEventListener('click', async event => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      try { await action(); }
+      catch (error) { showToast(error.message); }
+      finally { control.disabled = false; }
+    });
+  }
+
+  $('installed-search-input')?.addEventListener('input', renderInstalledControls);
+  document.addEventListener('click', event => {
+    if (!event.target.closest?.('#installed-drawer, #library-drawer, #installed-toggle-btn, #library-toggle-btn')) showDrawer('');
+  }, true);
+  onClick('library-toggle-btn', () => toggleDrawer('library'));
+  onClick('library-stars', () => { libraryTab = 'bookmarks'; renderLibrary(); });
+  onClick('library-recent', () => { libraryTab = 'recent'; renderLibrary(); });
+  onClick('clear-recent', async () => {
+    await postJson('/api/recent/clear', {});
+    await loadLibrary();
+  });
+  onClick('bookmark-btn', async () => {
+    const entry = remoteEntry();
+    if (!entry) return;
+    const res = await postJson('/api/bookmarks/toggle', entry);
+    if (Array.isArray(res?.bookmarks)) {
+      library.bookmarks = res.bookmarks;
+      renderLibrary();
+    } else {
+      await loadLibrary();
+    }
+    showToast(res?.bookmarked ? '已加入收藏' : '已取消收藏');
+  });
+  onClick('workspace-rec-btn', recommendWorkspace);
+  onClick('diff-local-btn', compareLocal);
+  $('load-all-skills-btn')?.addEventListener('click', loadSkillsMeta);
+  onClick('file-back-btn', () => {
+    const previous = fileNavStack.pop();
+    if (previous) return openFile(previous.path, previous);
+  });
+  onClick('back-skill-btn', () => openFile(skillPath()));
+  onClick('review-only-btn', () => dispatchToAgent({
+    prompt: buildReviewOnlyPrompt(), title: '仅审查 Skill', button: $('review-only-btn'),
+    toastCurrent: '已发送仅审查请求', toastNew: '已新建审查对话',
+    toastFallback: '已复制仅审查提示词', toastCopy: '已复制仅审查提示词',
+  }));
+  onClick('copy-ref-btn', () => {
+    const d = state.repoDetail;
+    if (!d || d.local) return;
+    const path = skillPath() || state.activeFilePath;
+    const url = d.commitSha ? '\nhttps://github.com/' + d.fullName + '/blob/' + d.commitSha + '/' +
+      path.split('/').map(encodeURIComponent).join('/') : '';
+    return copyText(d.fullName + '@' + (d.shortSha || d.ref) + ':' + path + url, '已复制引用');
+  });
+
+  const presets = [
+    ['OpenAI', 'openai', 'https://api.openai.com/v1', 'gpt-4o-mini'],
+    ['DeepSeek', 'openai', 'https://api.deepseek.com/v1', 'deepseek-chat'],
+    ['OpenRouter', 'openai', 'https://openrouter.ai/api/v1', 'openai/gpt-4o-mini'],
+    ['Ollama', 'openai', 'http://127.0.0.1:11434/v1', 'llama3.2'],
+    ['Gemini', 'gemini', ...AI_PLACEHOLDERS.gemini],
+    ['Claude', 'anthropic', ...AI_PLACEHOLDERS.anthropic],
+  ];
+  $('ai-presets')?.replaceChildren(...presets.map(([label, provider, baseUrl, model]) =>
+    button(label, () => {
+      els.aiProviderSelect.value = provider;
+      applyAiPlaceholders(provider);
+      els.aiBaseUrlInput.value = baseUrl;
+      els.aiModelInput.value = model;
+      els.aiFeedback.classList.add('hidden');
+    })));
+  onClick('test-ai-btn', async () => {
+    const start = Date.now();
+    setFeedback(els.aiFeedback, '正在测试连接…', true);
+    try {
+      const result = await postJson('/api/ai/test', {
+        provider: els.aiProviderSelect.value, baseUrl: els.aiBaseUrlInput.value.trim(),
+        model: els.aiModelInput.value.trim(), apiKey: els.aiKeyInput.value.trim(),
+      });
+      const ok = result.ok !== false;
+      setFeedback(els.aiFeedback, (ok ? '连接成功' : result.error || result.message || '连接失败') +
+        ' · ' + (result.latencyMs ?? Date.now() - start) + ' ms', ok);
+    } catch (error) {
+      setFeedback(els.aiFeedback, error.message + ' · ' + (Date.now() - start) + ' ms');
+    }
+  });
+
   // ---------- Wire Events ----------
   els.searchForm.addEventListener('submit', event => {
     event.preventDefault();
@@ -2066,7 +2611,7 @@
     const direct = parseDirectRepoInput(raw);
     if (direct) {
       showToast(`正在打开 ${direct.owner}/${direct.repo}`);
-      void openRepo(direct.owner, direct.repo, direct.preferredPath, direct.ref);
+      void openRepo(direct.owner, direct.repo, direct.preferredPath, direct.ref, direct.kind);
       return;
     }
     triggerQuickSearch(raw);
@@ -2086,12 +2631,14 @@
   });
 
   els.installedToggleBtn.addEventListener('click', () => {
-    const open = els.installedDrawer.classList.toggle('hidden') === false;
-    els.installedToggleBtn.setAttribute('aria-expanded', String(open));
+    toggleDrawer('installed');
   });
 
   els.refreshBtn.addEventListener('click', () => {
     if (state.isSearching) return;
+    cacheGeneration++;
+    repoCache.clear();
+    fileCache.clear();
     void Promise.allSettled([
       loadInstalledSkills(),
       runSearch({ preserveExisting: true, refresh: true }),
@@ -2136,6 +2683,8 @@
 
   const goBackToList = () => {
     els.app.dataset.view = 'list';
+    els.paneList.scrollTop = listScroll;
+    [...els.results.querySelectorAll('.repo-row')].find(row => row.dataset.repo === listFocus)?.focus({ preventScroll: true });
   };
   els.backBtn.addEventListener('click', goBackToList);
 
@@ -2173,6 +2722,7 @@
     state.skillFilter = els.skillFilterInput.value;
     if (state.repoDetail?.skills) {
       renderSkillsSection(state.repoDetail.skills);
+      if (state.skillFilter.trim()) void loadSkillsMeta();
     }
   });
 
@@ -2238,16 +2788,20 @@
       state.category = detail.category;
       syncCategorySelection(state.category);
     }
-    if (typeof detail.query === 'string' && detail.query.trim()) {
-      const raw = detail.query.trim();
-      els.searchInput.value = raw;
-      els.clearBtn.classList.remove('hidden');
-      const direct = parseDirectRepoInput(raw);
-      if (direct) {
-        void openRepo(direct.owner, direct.repo, direct.preferredPath, direct.ref);
-      } else {
-        triggerQuickSearch(raw);
-      }
+    if ([...els.sortSelect.options].some(o => o.value === detail.sort)) {
+      state.sort = els.sortSelect.value = detail.sort;
+    }
+    if (detail.view === 'installed' || detail.view === 'bookmarks') {
+      libraryTab = 'bookmarks';
+      renderLibrary();
+      showDrawer(detail.view === 'installed' ? 'installed' : 'library');
+    }
+    const raw = typeof detail.query === 'string' ? detail.query.trim() : '';
+    const direct = detail.owner && detail.repo ? parseDirectRepoInput(detail.owner + '/' + detail.repo) : parseDirectRepoInput(raw);
+    if (direct) {
+      void openRepo(direct.owner, direct.repo, detail.preferredPath || direct.preferredPath, detail.ref || direct.ref, direct.kind);
+    } else if (typeof detail.query === 'string' || detail.category || detail.sort) {
+      triggerQuickSearch(typeof detail.query === 'string' ? raw : state.query);
     }
   });
 
@@ -2267,12 +2821,17 @@
       rowEl.scrollIntoView({ block: 'nearest' });
     }
     if (isWideWorkspace()) {
-      void openRepo(target.owner, target.repo, target.matchedSkillPaths?.[0] || '');
+      clearTimeout(arrowTimer);
+      arrowTimer = setTimeout(() => openRepo(target.owner, target.repo, target.matchedSkillPaths?.[0] || ''), 180);
     }
   }
 
   window.addEventListener('keydown', event => {
     if (els.settingsDialog.open) return;
+    if (event.key === 'Escape' && ['installed', 'library'].some(id => $(id + '-toggle-btn')?.getAttribute('aria-expanded') === 'true')) {
+      showDrawer('');
+      return;
+    }
     const tag = document.activeElement?.tagName;
     const inEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
@@ -2338,10 +2897,23 @@
   }
 
   async function init() {
+    restoreExplore();
     renderCategories(DEFAULT_CATEGORIES);
     renderHotChips(els.hotChipsEmpty);
     renderHotChips(els.hotChipsPlaceholder);
-    await Promise.allSettled([loadStatus(), loadInstalledSkills(), loadUpdateStatus(), runSearch()]);
+    const key = state.selectedRepoKey;
+    const installed = loadInstalledSkills();
+    const search = runSearch();
+    if (key.startsWith('local:')) {
+      void installed.then(() => {
+        const skill = state.installed.skills.find(s => 'local:' + s.skillPath === key);
+        if (skill && !state.repoSeq) void openInstalledSkill(skill);
+      });
+    } else if (key) {
+      const [owner, repo] = key.split('/');
+      void openRepo(owner, repo);
+    }
+    await Promise.allSettled([loadStatus(), installed, loadUpdateStatus(), loadLibrary(), search]);
   }
 
   void init();

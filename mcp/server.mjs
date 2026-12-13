@@ -7,11 +7,31 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 const uri = 'ui://skillsearch/explorer';
 const mimeType = 'text/html;profile=mcp-app';
 const resource = { uri, name: 'SkillSearch', mimeType };
+const libraryFields = {
+  owner: 'string', repo: 'string', skillFilePath: 'string', name: 'string', skillName: 'string',
+  description: 'string', ref: 'string', commitSha: 'string', stars: 'integer',
+};
 const definitions = [
-  ['open', 'Open the SkillSearch explorer', { query: 'string', category: 'string' }],
+  ['open', 'Open the SkillSearch explorer', { query: 'string', category: 'string', sort: 'string',
+    owner: 'string', repo: 'string', ref: 'string', preferredPath: 'string', view: 'string' }],
+  ['library', 'Read bookmarks and recent skills', {}],
+  ['bookmarks_toggle', 'Toggle a bookmarked skill', libraryFields, ['owner', 'repo', 'skillFilePath']],
+  ['recent', 'Record a recently viewed skill', libraryFields, ['owner', 'repo', 'skillFilePath']],
+  ['recent_clear', 'Clear recent skills', {}],
+  ['repo_skills_meta', 'Read metadata for up to ten skills', {
+    owner: 'string', repo: 'string', ref: 'string', paths: 'array',
+  }, ['owner', 'repo', 'paths']],
+  ['ai_test', 'Test an AI connection without saving', {
+    provider: 'string', baseUrl: 'string', model: 'string', apiKey: 'string', clearKey: 'boolean',
+  }],
+  ['workspace_recommend', 'Suggest search queries for a workspace', { workspaceUris: 'array' }],
+  ['installed_diff', 'Compare an installed skill with a GitHub file', {
+    skillPath: 'string', workspaceUris: 'array', owner: 'string', repo: 'string', ref: 'string',
+    localPath: 'string', remotePath: 'string', skillFilePath: 'string', path: 'string',
+  }, ['skillPath', 'owner', 'repo']],
   ['status', 'Read GitHub connection status', { verifyUser: 'boolean' }],
   ['search', 'Search GitHub for skills', { query: 'string', q: 'string', category: 'string', sort: 'string', page: 'integer', perPage: 'integer', noTranslate: 'boolean', refresh: 'boolean' }],
-  ['repo', 'Inspect a skill repository', { owner: 'string', repo: 'string', ref: 'string', preferredPath: 'string' }, ['owner', 'repo']],
+  ['repo', 'Inspect a skill repository', { owner: 'string', repo: 'string', ref: 'string', preferredPath: 'string', pinCommit: 'boolean' }, ['owner', 'repo']],
   ['file', 'Read a repository file', { owner: 'string', repo: 'string', path: 'string', ref: 'string' }, ['owner', 'repo', 'path']],
   ['installed', 'List locally installed skills', { workspaceUris: 'array' }],
   ['installed_inspect', 'Inspect a locally installed skill directory and SKILL.md', { skillPath: 'string', workspaceUris: 'array' }, ['skillPath']],

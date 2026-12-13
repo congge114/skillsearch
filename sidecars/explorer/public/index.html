@@ -52,6 +52,8 @@
       <div class="filter-bar">
         <div id="category-list" class="category-list" role="tablist" aria-label="技能分类"></div>
         <div class="filter-right">
+          <button type="button" id="library-toggle-btn" class="btn btn-secondary xs" aria-expanded="false" aria-controls="library-drawer">收藏/最近 <span id="library-count">0</span></button>
+          <button type="button" id="workspace-rec-btn" class="btn btn-ghost xs" title="只读探测当前项目技术栈，推荐搜索词">贴合当前项目</button>
           <button id="installed-toggle-btn" type="button" class="installed-toggle hidden" aria-expanded="false" aria-controls="installed-drawer" title="查看本机已安装的 Skill">
             已安装 <span id="installed-count" class="installed-count">0</span>
           </button>
@@ -59,7 +61,18 @@
         </div>
       </div>
 
-      <div id="installed-drawer" class="installed-drawer hidden" aria-label="本机已安装的 Skill"></div>
+      <div id="installed-drawer" class="installed-drawer hidden" aria-label="本机已安装的 Skill">
+        <input id="installed-search-input" class="skill-filter-input" type="search" aria-label="搜索已安装 Skill" placeholder="搜索已安装 Skill">
+        <div id="installed-host-filters" class="chip-row"></div>
+        <div id="installed-list" class="chip-row"></div>
+      </div>
+      <div id="library-drawer" class="installed-drawer hidden">
+        <button type="button" class="btn xs" id="library-stars">收藏</button>
+        <button type="button" class="btn xs" id="library-recent">最近浏览</button>
+        <button type="button" class="btn btn-ghost xs" id="clear-recent">清空最近</button>
+        <div id="library-list" class="chip-row"></div>
+      </div>
+      <div id="workspace-rec-bar" class="chip-row hidden"></div>
     </header>
 
     <main id="workspace" class="workspace">
@@ -113,6 +126,7 @@
         <div id="list-empty" class="state-box hidden">
           <p class="state-title">没有找到匹配的 GitHub Skill</p>
           <p class="state-desc">尝试更简短的英文关键词，或直接粘贴 <code>owner/repo</code> 打开仓库。</p>
+          <div id="empty-widen-actions" class="chip-row"></div>
           <div id="hot-chips-empty" class="hot-chips" aria-label="热门关键词"></div>
           <button id="reset-filter-btn" type="button" class="btn btn-secondary">查看热门 Skill</button>
         </div>
@@ -162,6 +176,16 @@
               <div id="repo-stats" class="stat-cluster"></div>
               <div class="inspector-actions">
                 <button id="send-agent-btn" type="button" class="btn btn-primary sm">让 Agent 安装</button>
+                <select id="install-scope-select" aria-label="安装范围">
+                  <option value="ask">询问我</option>
+                  <option value="global">当前宿主全局</option>
+                  <option value="workspace">当前项目</option>
+                  <option value="all">多宿主</option>
+                </select>
+                <button type="button" id="review-only-btn" class="btn btn-secondary sm">仅审查</button>
+                <button type="button" id="bookmark-btn" class="btn btn-secondary sm">☆ 收藏</button>
+                <button type="button" id="diff-local-btn" class="btn btn-secondary sm hidden">与本地对比</button>
+                <button type="button" id="copy-ref-btn" class="btn btn-ghost sm">复制引用</button>
                 <button id="ai-summary-btn" type="button" class="btn btn-secondary sm" title="按需生成中文 AI 简介">AI 简介</button>
                 <button id="copy-prompt-btn" type="button" class="btn btn-secondary sm">复制提示词</button>
                 <button id="copy-skill-btn" type="button" class="btn btn-ghost sm">复制链接</button>
@@ -180,6 +204,7 @@
                 autocomplete="off"
                 spellcheck="false"
               >
+              <button type="button" id="load-all-skills-btn" class="btn btn-ghost xs">补全全部简介</button>
               <span id="skills-count" class="skills-count"></span>
             </div>
             <div id="skills-strip" class="skills-strip" aria-label="仓库内包含的 Skill"></div>
@@ -208,6 +233,9 @@
                   <span id="file-size" class="file-size"></span>
                 </div>
                 <div class="preview-actions">
+                  <button type="button" id="file-back-btn" class="btn btn-ghost xs hidden">← 返回上一文件</button>
+                  <button type="button" id="back-skill-btn" class="btn btn-ghost xs hidden">回到 SKILL.md</button>
+                  <details id="toc-details" class="hidden"><summary>大纲</summary><nav id="toc-list" aria-label="文件大纲"></nav></details>
                   <div id="md-mode-group" class="segmented hidden" role="group" aria-label="查看模式">
                     <button id="mode-rendered-btn" type="button" class="seg-btn active" data-mode="rendered">预览</button>
                     <button id="mode-raw-btn" type="button" class="seg-btn" data-mode="raw">源码</button>
@@ -230,6 +258,8 @@
 
               <div id="ai-summary-card" class="ai-summary-card hidden" aria-live="polite"></div>
               <div id="frontmatter-card" class="frontmatter-card hidden"></div>
+              <div id="script-signals-bar" class="chip-row hidden"></div>
+              <section id="diff-panel" class="hidden" aria-label="本地与远端差异"></section>
               <div id="file-preview" class="file-preview"></div>
             </article>
           </div>
@@ -277,6 +307,7 @@
           <div id="ai-status-box" class="auth-details">
             <div id="ai-status-text">未配置面板内 AI 接口：当前自动使用内置中英词库搜纯英文 Skill，点击「AI 简介」可查看本地结构速览或一键交给当前对话 Agent 解读。</div>
           </div>
+          <div id="ai-presets" class="chip-row"></div>
           <form id="ai-config-form" class="token-form">
             <label for="ai-provider-select" class="field-label">服务协议</label>
             <select id="ai-provider-select" class="text-input">
@@ -296,6 +327,7 @@
             </label>
             <p id="ai-feedback" class="form-feedback hidden" role="status"></p>
             <div class="dialog-actions">
+              <button type="button" id="test-ai-btn" class="btn btn-secondary sm">测试连接</button>
               <button id="clear-ai-key-btn" type="button" class="btn btn-ghost sm">清除 AI Key</button>
               <span class="spacer"></span>
               <button id="save-ai-config-btn" type="submit" class="btn btn-secondary sm">保存 AI 配置</button>
@@ -307,7 +339,7 @@
       <section class="update-section" aria-labelledby="update-heading">
         <div class="update-header">
           <h3 id="update-heading" class="update-title">插件自动更新</h3>
-          <span id="update-version-badge" class="ref-chip">v0.1.2</span>
+          <span id="update-version-badge" class="ref-chip">v0.2.0</span>
         </div>
         <div id="update-status-box" class="auth-details">
           <div id="update-status-text">正在检测更新状态…</div>

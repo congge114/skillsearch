@@ -17,6 +17,14 @@ const assets = new Map([
   ['/logo.svg', ['../../assets/logo.svg', 'image/svg+xml']],
 ]);
 const apiRoutes = new Map([
+  ['/api/library', 'GET'],
+  ['/api/bookmarks/toggle', 'POST'],
+  ['/api/recent', 'POST'],
+  ['/api/recent/clear', 'POST'],
+  ['/api/repo/skills_meta', 'POST'],
+  ['/api/ai/test', 'POST'],
+  ['/api/workspace/recommend', 'GET'],
+  ['/api/installed/diff', 'POST'],
   ['/api/installed', 'GET'],
   ['/api/installed/inspect', 'GET'],
   ['/api/installed/file', 'GET'],
@@ -98,7 +106,7 @@ async function readSettings(request) {
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 16 * 1024) {
+    if (size > 128 * 1024) {
       request.resume();
       return errorResult(413, 'PAYLOAD_TOO_LARGE', 'Settings body is too large.');
     }

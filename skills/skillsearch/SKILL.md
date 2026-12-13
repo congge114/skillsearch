@@ -33,11 +33,13 @@ Summarize the top 3–5 verified skills concisely (repo link, star count, exact 
   ```markdown
   [SkillSearch](sidecar://skillsearch/explorer/pane)
   ```
-- **In Codex / Claude**: invoke `skillsearch_open` with optional `{ query, category }` when interactive browsing is helpful.
+- **In Codex / Claude**: invoke `skillsearch_open` with optional `{ query, category, sort }`. Pass `owner` and `repo` with optional `ref` and `preferredPath` to open a repository directly. Use `view` set to `installed` or `bookmarks` for the corresponding drawer.
 
 ### 3. Review & Install a Selected Skill (Only After Explicit User Confirmation)
 
 When the user asks to review or install a specific GitHub skill (including handoff prompts sent from the SkillSearch UI):
+
+Use the same commit SHA for every review and installation read when provided. Check any files omitted from a truncated tree. In review-only mode, summarize purpose, dependencies, risks and suitability without executing scripts or installing anything. Stop after step 2.
 
 1. Inspect the repository tree and read `SKILL.md` (plus any scripts in `scripts/`):
    ```bash
@@ -54,4 +56,5 @@ When the user asks to review or install a specific GitHub skill (including hando
    - **Global (Claude)**: `~/.claude/skills/<skill-name>/`
    - **Current workspace (shared)**: `.agents/skills/<skill-name>/`
 4. After confirmation, copy ONLY the verified skill directory files into the target directory, never overwriting existing unrelated skills without asking.
-5. Verify `SKILL.md` exists at the destination path and inform the user that the agent will pick up the new skill on the next turn.
+5. Write `.skillsearch-source.json` in each installed skill directory with the source repository (`owner/repo`), original skill path, ref and verified commit SHA for provenance.
+6. Verify `SKILL.md` exists at the destination path and inform the user that the agent will pick up the new skill on the next turn.

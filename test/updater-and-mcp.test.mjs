@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { dirname, join } from 'node:path';
 import { createUpdater, compareVersions, parseGitHubRepo } from '../lib/updater.mjs';
 import { createTokenStore } from '../lib/token-store.mjs';
-import { inspectInstalledSkill, readInstalledSkillFile, scanInstalledSkills } from '../lib/installed-skills.mjs';
+import { detectWorkspaceStack, inspectInstalledSkill, readInstalledSkillFile, scanInstalledSkills } from '../lib/installed-skills.mjs';
 import { createMcpServer } from '../mcp/server.mjs';
 
 function temp(t) {
@@ -194,6 +194,10 @@ test('MCP initialization, bundled resource, sidebar tool and API dispatch', asyn
   for (const needle of ['ui/initialize', '1.2.3', '<style>', 'data:image/svg+xml;base64,', 'skillsearch:tool-input']) assert.ok(html.includes(needle));
   assert.doesNotMatch(html, /<script src=|href="\/styles.css"|src="\/logo.svg"/);
   const open = (await call('tools/list')).tools.find(item => item.name === 'skillsearch_open');
+  const input = { query: 'foo', category: 'all', sort: 'stars', owner: 'org', repo: 'demo',
+    ref: 'main', preferredPath: 'SKILL.md', view: 'repo' };
+  assert.deepEqual(Object.keys(open.inputSchema.properties).sort(), Object.keys(input).sort());
+  assert.deepEqual(await tool('open', input), { ...input, resourceUri: resource.uri });
   assert.equal(open.title, 'SkillSearch');
   assert.equal(open._meta.ui.resourceUri, resource.uri);
   assert.deepEqual(open._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
@@ -227,4 +231,58 @@ test('inspectInstalledSkill reads local SKILL.md and blocks path traversal', asy
     inspectInstalledSkill({ skillPath: home, env: { HOME: home } }),
     err => err.code === 'INSTALLED_SKILL_NOT_FOUND' && err.status === 404
   );
+});
+
+test('library is private, normalized, bounded and independent from settings', t => {
+  const dataDir = temp(t), store = createTokenStore({ dataDir });
+  const entry = { owner: ' Org ', repo: 'App', skillFilePath: 'SKILL.md', name: ' Demo ' };
+  assert.deepEqual(store.getLibrary(), { bookmarks: [], recent: [] });
+  assert.equal(store.toggleBookmark(entry).bookmarked, true);
+  assert.equal(store.getLibrary().bookmarks[0].id, 'org/app::skill.md');
+  assert.equal(store.toggleBookmark({ ...entry, repo: 'app' }).bookmarked, false);
+  assert.throws(() => store.recordRecent({ ...entry, skillFilePath: '../secret' }));
+  assert.throws(() => store.toggleBookmark({ ...entry, owner: 'a/b' }));
+  for (let i = 0; i < 21; i++) store.recordRecent({ ...entry, repo: String(i) });
+  const { recent } = store.recordRecent({ ...entry, repo: '1' });
+  assert.equal(recent.length, 20);
+  assert.equal(recent[0].name, 'Demo');
+  assert.equal(recent[0].repo, '1');
+  assert.equal(statSync(join(dataDir, 'library.json')).mode & 0o777, 0o600);
+  assert.deepEqual(store.clearRecent(), { recent: [] });
+  assert.deepEqual(createTokenStore({ dataDir }).getLibrary().recent, []);
+});
+
+test('installed provenance, workspace recommendations and verified MCP diff', async t => {
+  const home = temp(t), env = { HOME: home };
+  const skillPath = join(home, '.codex/skills/demo');
+  write(skillPath, 'SKILL.md', 'old');
+  write(skillPath, 'script.js', 'fetch(url)');
+  write(skillPath, '.skillsearch-source.json', JSON.stringify({
+    owner: 'org', repo: 'app', skillFilePath: 'demo/SKILL.md', commitSha: 'a'.repeat(40),
+  }));
+  write(home, '.codex/skills/other/SKILL.md', '---\nrepository: https://github.com/org/other.git\n---\n');
+  const { byRepo } = await scanInstalledSkills({ env });
+  assert.equal(byRepo['org/app'][0].sourceSkillPath, 'demo/SKILL.md');
+  assert.equal(byRepo['org/app'][0].commitSha, 'a'.repeat(40));
+  assert.equal(byRepo['org/other'][0].sourceRepo, 'org/other');
+  assert.equal((await readInstalledSkillFile({ env, skillPath, filePath: 'script.js' })).signals[0].kind, 'network');
+  write(home, 'package.json', JSON.stringify({ dependencies: { react: '*' } }));
+  write(home, 'playwright.config.ts', '');
+  write(home, 'Dockerfile', '');
+  const stack = await detectWorkspaceStack({ workspaceUris: [home, home, 'relative', 'https://example.com'] });
+  assert.equal(stack.workspaceCount, 1);
+  for (const id of ['react', 'playwright', 'docker']) assert.ok(stack.recommendations.some(item => item.id === id));
+  let reads = 0;
+  const server = createMcpServer({ env, githubClient: { readRepoFile: async (owner, repo, path) => {
+    reads++;
+    assert.equal(path, 'demo/SKILL.md');
+    return { content: 'new' };
+  } } });
+  const diff = async dir => (await server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'skillsearch_installed_diff', arguments: {
+      skillPath: dir, owner: 'org', repo: 'app', remotePath: 'demo/SKILL.md',
+    } } })).result.structuredContent;
+  assert.equal((await diff(home)).code, 'INSTALLED_SKILL_NOT_FOUND');
+  assert.equal((await diff(skillPath)).added, 1);
+  assert.equal(reads, 1);
 });

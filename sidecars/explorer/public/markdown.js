@@ -1,11 +1,27 @@
 /**
- * Safe DOM-node Markdown renderer (zero innerHTML).
+ * Safe DOM-node Markdown renderer.
  * Converts untrusted GitHub SKILL.md / Markdown text into sanitized DOM nodes.
  * Supports nested lists, task checkboxes, fenced code blocks with language badge & copy button,
  * responsive keyboard-scrollable tables, blockquotes, and safe link resolution.
  */
 (() => {
   'use strict';
+
+  function internalPath(href, context) {
+    if (!href || /^(?:#|\/\/|[a-z][a-z0-9+.-]*:)/i.test(href)) return null;
+    let path;
+    try { path = decodeURIComponent(href.split(/[?#]/)[0]); } catch { return null; }
+    if (!path || /[\\\x00-\x1f]/.test(path) || path.startsWith('//')) return null;
+    const parts = path.startsWith('/') ? [] : (context?.currentPath || '').split('/').slice(0, -1);
+    for (const part of path.split('/')) {
+      if (!part || part === '.') continue;
+      if (part === '..') {
+        if (!parts.length) return null;
+        parts.pop();
+      } else parts.push(part);
+    }
+    return parts.join('/') || null;
+  }
 
   function resolveSafeHref(rawHref, repoContext) {
     const href = String(rawHref ?? '').trim().replace(/^<|>$/g, '');
@@ -20,7 +36,8 @@
       return null;
     }
     if (repoContext?.owner && repoContext?.repo && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) {
-      const clean = href.replace(/^\.?\//, '');
+      const clean = internalPath(href, repoContext);
+      if (!clean || repoContext.local) return null;
       const ref = encodeURIComponent(repoContext.ref || 'main');
       const encoded = clean.split('/').map(encodeURIComponent).join('/');
       return `https://github.com/${encodeURIComponent(repoContext.owner)}/${encodeURIComponent(repoContext.repo)}/blob/${ref}/${encoded}`;
@@ -70,8 +87,17 @@
         }
       } else if (token.startsWith('[')) {
         const label = match[4];
+        const path = internalPath(match[5], repoContext);
         const safeHref = resolveSafeHref(match[5], repoContext);
-        if (safeHref) {
+        if (path && typeof repoContext?.onInternalLink === 'function') {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'md-internal-link';
+          button.dataset.internalPath = path;
+          button.textContent = label;
+          button.addEventListener('click', () => repoContext.onInternalLink(path));
+          parent.appendChild(button);
+        } else if (safeHref) {
           const a = document.createElement('a');
           a.href = safeHref;
           a.target = '_blank';
@@ -168,6 +194,9 @@
     const pre = document.createElement('pre');
     const code = document.createElement('code');
     code.textContent = codeText;
+    pre.setAttribute('tabindex', '0');
+    pre.setAttribute('role', 'region');
+    pre.setAttribute('aria-label', lang ? lang + ' 代码块' : '代码块');
     pre.appendChild(code);
 
     wrap.append(head, pre);
@@ -175,6 +204,7 @@
   }
 
   function renderMarkdownToFragment(markdown, repoContext = null) {
+    let headingIndex = 0;
     const frag = document.createDocumentFragment();
     const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
     let i = 0;
@@ -213,6 +243,8 @@
         const level = Math.min(4, heading[1].length);
         const el = document.createElement(`h${level}`);
         appendInline(el, heading[2].trim(), repoContext);
+        el.id = 'md-h-' + headingIndex++;
+        if (Array.isArray(repoContext?.toc)) repoContext.toc.push({ id: el.id, level, text: el.textContent });
         frag.appendChild(el);
         i++;
         continue;

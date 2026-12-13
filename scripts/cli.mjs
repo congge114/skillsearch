@@ -35,7 +35,7 @@ function printHelp() {
   console.log(`Usage:
   node scripts/cli.mjs status [--json]
   node scripts/cli.mjs search "<query>" [--category all|frontend|backend|testing|devops|ai|collections] [--sort relevance|trending-day|trending-week|trending-month|stars|updated] [--limit 8] [--refresh] [--json]
-  node scripts/cli.mjs inspect <owner/repo> [--ref <branch>] [--preferred <path>] [--json]
+  node scripts/cli.mjs inspect <owner/repo> [--ref <branch>] [--preferred <path>] [--pin] [--json]
   node scripts/cli.mjs read <owner/repo> <path> [--ref <branch>] [--json]
   node scripts/cli.mjs update check [--repo <owner/repo>] [--json]
   node scripts/cli.mjs update install [--repo <owner/repo>] [--json]`);
@@ -96,11 +96,12 @@ async function main() {
 
   if (command === 'inspect') {
     const { owner, repo } = splitRepo(positional[1]);
-    const detail = await actions.repo({ owner, repo, ref: flags.ref, preferredPath: flags.preferred });
+    const detail = await actions.repo({ owner, repo, ref: flags.ref, preferredPath: flags.preferred, pinCommit: flags.pin });
     if (flags.json) {
       console.log(JSON.stringify(detail, null, 2));
       return;
     }
+    if (detail.shortSha) console.log('Commit: ' + detail.shortSha);
     console.log(`${detail.fullName} (★${detail.stars}, ref: ${detail.ref})`);
     if (detail.description) console.log(detail.description);
     console.log(`Discovered skills (${detail.skills.length}):`);

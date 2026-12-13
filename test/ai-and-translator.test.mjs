@@ -139,3 +139,28 @@ test('AI service validates base URLs, translates with LLM + fallback, summarizes
   assert.equal(res.result.structuredContent.mode, 'ai');
   assert.equal(res.result.structuredContent.cached, true);
 });
+
+test('AI connection test merges temporary options and scopes credentials to the saved URL', async () => {
+  const requests = [];
+  const ai = createAiService({
+    env: {}, tokenStore: { getSettings: () => ({ aiApiKey: 'saved', aiModel: 'default' }) },
+    fetchImpl: async (url, options) => {
+      requests.push(options);
+      return Response.json({ choices: [{ message: { content: ' OK ' } }] });
+    },
+  });
+  const result = await ai.testConnection({ model: ' demo ', apiKey: '' });
+  assert.equal(result.ok, true);
+  assert.equal(result.model, 'demo');
+  assert.equal(result.reply, 'OK');
+  assert.ok(result.latencyMs >= 0);
+  assert.equal(requests[0].headers.Authorization, 'Bearer saved');
+  const body = JSON.parse(requests[0].body);
+  assert.equal(body.max_tokens, 16);
+  assert.equal(body.messages.at(-1).content, 'Reply with OK.');
+  await ai.testConnection({ baseUrl: 'https://example.org/v1' });
+  assert.equal(requests[1].headers.Authorization, undefined);
+  assert.equal(ai.getAiStatus().model, 'default');
+  await assert.rejects(ai.testConnection({ provider: 'invalid' }), { status: 400 });
+  await assert.rejects(ai.testConnection({ baseUrl: 'http://example.org' }), { status: 400 });
+});
