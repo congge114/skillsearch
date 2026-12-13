@@ -1,7 +1,7 @@
 {
   "name": "skillsearch",
   "displayName": "SkillSearch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "updateRepo": "congge114/skillsearch",
   "description": "Search GitHub for Antigravity and Agent skills (SKILL.md), preview repository file trees and source files in an embedded side panel, and hand off installation to the agent.",
   "logo": "assets/logo.svg",

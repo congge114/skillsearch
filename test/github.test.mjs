@@ -362,3 +362,48 @@ test('prioritizes the preferred skill and embeds its full initial file', async (
   assert.equal(result.skills.find(skill => skill.skillDir === 'e').summary.scriptCount, 1);
   assert.equal(result.repoSummary.fileCount, 6);
 });
+
+test('supports trending day/week/month filters and manual cache-bypassing refresh', async () => {
+  const queries = [];
+  let runCount = 0;
+  const client = createGitHubClient({
+    env: { GITHUB_TOKEN: 'ghp_12345678901234567890' },
+    execGhImpl: noGh,
+    fetchImpl: async input => {
+      const url = new URL(input);
+      queries.push({ path: url.pathname, q: url.searchParams.get('q'), sort: url.searchParams.get('sort') });
+      runCount++;
+      return apiResponse({
+        total_count: 2,
+        items: [
+          repo('org/low', { stargazers_count: 12 }),
+          repo(`org/hot-${runCount}`, { stargazers_count: 250 }),
+        ],
+      });
+    },
+  });
+
+  const dayRes = await client.searchSkills({ sort: 'trending-day', perPage: 5 });
+  assert.equal(queries.length, 1);
+  assert.equal(queries[0].path, '/search/repositories');
+  assert.equal(queries[0].sort, 'stars');
+  assert.match(queries[0].q, /^topic:agent-skills created:>=\d{4}-\d{2}-\d{2}$/);
+  assert.equal(dayRes.items[0].repo, 'hot-1');
+
+  // Cached second call should not hit fetchImpl
+  const cachedRes = await client.searchSkills({ sort: 'trending-day', perPage: 5 });
+  assert.equal(queries.length, 1);
+  assert.equal(cachedRes.items[0].repo, 'hot-1');
+
+  // Manual refresh bypasses session cache and fetches fresh results
+  const freshRes = await client.searchSkills({ sort: 'trending-day', perPage: 5, refresh: true });
+  assert.equal(queries.length, 2);
+  assert.equal(freshRes.items[0].repo, 'hot-2');
+
+  // Weekly & monthly trending with keyword query
+  await client.searchSkills({ query: 'react', sort: 'trending-week', perPage: 5 });
+  await client.searchSkills({ query: 'react', sort: 'trending-month', perPage: 5 });
+  assert.match(queries[2].q, /react skill created:>=\d{4}-\d{2}-\d{2}$/);
+  assert.match(queries[3].q, /react skill created:>=\d{4}-\d{2}-\d{2}$/);
+  assert.notEqual(queries[2].q, queries[3].q);
+});

@@ -1,7 +1,7 @@
 {
   "name": "skillsearch",
   "displayName": "SkillSearch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Search GitHub for Agent Skills (SKILL.md), preview repository file trees and security summaries via MCP Apps, and safely install selected skills.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

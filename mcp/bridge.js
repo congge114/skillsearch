@@ -66,7 +66,7 @@
         if (!name) return { ok: false, status: 404, json: async () => ({ error: 'Unknown route' }) };
         await ready;
         const args = Object.fromEntries(address.searchParams);
-        for (const key of ['force', 'verifyUser', 'check', 'noTranslate']) {
+        for (const key of ['force', 'verifyUser', 'check', 'noTranslate', 'refresh']) {
           if (key in args) args[key] = ['true', '1'].includes(args[key]);
         }
         for (const key of ['page', 'perPage']) if (key in args) args[key] = Number(args[key]);

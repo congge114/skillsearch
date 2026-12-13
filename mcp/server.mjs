@@ -10,7 +10,7 @@ const resource = { uri, name: 'SkillSearch', mimeType };
 const definitions = [
   ['open', 'Open the SkillSearch explorer', { query: 'string', category: 'string' }],
   ['status', 'Read GitHub connection status', { verifyUser: 'boolean' }],
-  ['search', 'Search GitHub for skills', { query: 'string', q: 'string', category: 'string', sort: 'string', page: 'integer', perPage: 'integer', noTranslate: 'boolean' }],
+  ['search', 'Search GitHub for skills', { query: 'string', q: 'string', category: 'string', sort: 'string', page: 'integer', perPage: 'integer', noTranslate: 'boolean', refresh: 'boolean' }],
   ['repo', 'Inspect a skill repository', { owner: 'string', repo: 'string', ref: 'string', preferredPath: 'string' }, ['owner', 'repo']],
   ['file', 'Read a repository file', { owner: 'string', repo: 'string', path: 'string', ref: 'string' }, ['owner', 'repo', 'path']],
   ['installed', 'List locally installed skills', { workspaceUris: 'array' }],

@@ -72,14 +72,25 @@
             <span id="result-summary">正在加载热门 Skill…</span>
             <span id="mode-badge" class="mode-badge hidden"></span>
           </div>
-          <label class="sort-wrap">
-            <span class="sr-only">排序方式</span>
-            <select id="sort-select" class="sort-select" aria-label="排序方式">
-              <option value="relevance">综合相关</option>
-              <option value="stars">最多 Star</option>
-              <option value="updated">最近更新</option>
-            </select>
-          </label>
+          <div class="list-meta-actions">
+            <button id="refresh-btn" type="button" class="refresh-btn" title="手动刷新列表与本机已安装 Skill" aria-label="手动刷新">
+              <svg class="icon refresh-icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65"></path>
+                <path d="M13.5 2.5v3h-3"></path>
+              </svg>
+            </button>
+            <label class="sort-wrap">
+              <span class="sr-only">排序方式</span>
+              <select id="sort-select" class="sort-select" aria-label="排序方式">
+                <option value="relevance">综合相关</option>
+                <option value="trending-day">本日热门</option>
+                <option value="trending-week">本周热门</option>
+                <option value="trending-month">本月热门</option>
+                <option value="stars">最多 Star</option>
+                <option value="updated">最近更新</option>
+              </select>
+            </label>
+          </div>
         </div>
         <div id="list-refresh-bar" class="list-refresh-bar hidden" role="status" aria-live="polite"></div>
 
@@ -296,7 +307,7 @@
       <section class="update-section" aria-labelledby="update-heading">
         <div class="update-header">
           <h3 id="update-heading" class="update-title">插件自动更新</h3>
-          <span id="update-version-badge" class="ref-chip">v0.1.1</span>
+          <span id="update-version-badge" class="ref-chip">v0.1.2</span>
         </div>
         <div id="update-status-box" class="auth-details">
           <div id="update-status-text">正在检测更新状态…</div>

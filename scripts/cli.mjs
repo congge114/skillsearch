@@ -34,7 +34,7 @@ function splitRepo(spec) {
 function printHelp() {
   console.log(`Usage:
   node scripts/cli.mjs status [--json]
-  node scripts/cli.mjs search "<query>" [--category all|frontend|backend|testing|devops|ai|collections] [--sort relevance|stars|updated] [--limit 8] [--json]
+  node scripts/cli.mjs search "<query>" [--category all|frontend|backend|testing|devops|ai|collections] [--sort relevance|trending-day|trending-week|trending-month|stars|updated] [--limit 8] [--refresh] [--json]
   node scripts/cli.mjs inspect <owner/repo> [--ref <branch>] [--preferred <path>] [--json]
   node scripts/cli.mjs read <owner/repo> <path> [--ref <branch>] [--json]
   node scripts/cli.mjs update check [--repo <owner/repo>] [--json]
@@ -73,6 +73,7 @@ async function main() {
       page: Number(flags.page || 1),
       perPage: Number(flags.limit || 8),
       noTranslate: Boolean(flags.raw),
+      refresh: Boolean(flags.refresh),
     });
     if (flags.json) {
       console.log(JSON.stringify(res, null, 2));

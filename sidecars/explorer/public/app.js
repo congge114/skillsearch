@@ -39,6 +39,7 @@
     installedToggleBtn: $('installed-toggle-btn'),
     installedCount: $('installed-count'),
     installedDrawer: $('installed-drawer'),
+    refreshBtn: $('refresh-btn'),
     sortSelect: $('sort-select'),
     listBanner: $('list-banner'),
     listTranslationBar: $('list-translation-bar'),
@@ -505,23 +506,32 @@
   }
 
   // ---------- Search ----------
+  const TRENDING_LABELS = {
+    'trending-day': '本日热门',
+    'trending-week': '本周热门',
+    'trending-month': '本月热门',
+  };
+
   function buildResultSummaryText(data) {
     const shown = data.shownCount || state.items.length;
     const repoTotal = data.repoTotalCount;
     const codeTotal = data.codeTotalCount;
+    const trendingLabel = TRENDING_LABELS[state.sort] || '';
 
     if (!state.query) {
+      const prefix = trendingLabel ? `${trendingLabel} Agent Skills` : '热门 Agent Skills';
       if (repoTotal != null && repoTotal > 0) {
-        return `热门 Agent Skills · 已展示 ${shown} 个（仓库约 ${formatNumber(repoTotal)}）`;
+        return `${prefix} · 已展示 ${shown} 个（仓库约 ${formatNumber(repoTotal)}）`;
       }
-      return `热门 Agent Skills · 已展示 ${shown} 个仓库`;
+      return `${prefix} · 已展示 ${shown} 个仓库`;
     }
 
     const extras = [];
     if (codeTotal != null && codeTotal > 0) extras.push(`代码命中约 ${formatNumber(codeTotal)}`);
     if (repoTotal != null && repoTotal > 0) extras.push(`仓库约 ${formatNumber(repoTotal)}`);
     const suffix = extras.length ? `（${extras.join(' / ')}）` : '';
-    return `“${state.query}” · 已展示 ${shown} 个仓库${suffix}`;
+    const scopePart = trendingLabel ? ` · ${trendingLabel}` : '';
+    return `“${state.query}”${scopePart} · 已展示 ${shown} 个仓库${suffix}`;
   }
 
   function renderInlineSearchError(message, showTokenAction, onRetry) {
@@ -553,19 +563,23 @@
     els.listInlineError.classList.remove('hidden');
   }
 
-  async function runSearch({ preserveExisting = false, rollback = null } = {}) {
+  async function runSearch({ preserveExisting = false, rollback = null, refresh = false } = {}) {
     const seq = ++state.searchSeq;
     const keepList = preserveExisting && state.items.length > 0;
     state.isSearching = true;
+    els.refreshBtn.disabled = true;
+    els.refreshBtn.classList.add('is-spinning');
 
     els.listError.classList.add('hidden');
     els.listInlineError.classList.add('hidden');
     els.listEmpty.classList.add('hidden');
 
     if (keepList) {
-      els.listRefreshBar.textContent = state.page > 1
-        ? `正在加载第 ${state.page} 页…`
-        : '正在更新结果…';
+      els.listRefreshBar.textContent = refresh
+        ? '正在手动刷新最新结果…'
+        : state.page > 1
+          ? `正在加载第 ${state.page} 页…`
+          : '正在更新结果…';
       els.listRefreshBar.classList.remove('hidden');
       els.results.classList.add('is-refreshing');
       els.prevPageBtn.disabled = true;
@@ -585,11 +599,14 @@
       perPage: String(state.perPage),
     });
     if (state.noTranslate) params.set('noTranslate', '1');
+    if (refresh) params.set('refresh', '1');
 
     try {
       const data = await apiFetch(`/api/search?${params}`);
       if (seq !== state.searchSeq) return;
       state.isSearching = false;
+      els.refreshBtn.disabled = false;
+      els.refreshBtn.classList.remove('is-spinning');
       els.listLoading.classList.add('hidden');
       els.listRefreshBar.classList.add('hidden');
       els.results.classList.remove('is-refreshing');
@@ -609,9 +626,11 @@
 
       renderBanner(data.notice || data.authHint || '', Boolean(data.authHint));
       renderTranslationBar(state.queryTranslation);
-      els.modeBadge.textContent = data.searchMode === 'hybrid' ? '代码 + 仓库混合检索' : '仓库检索';
+      els.modeBadge.textContent = TRENDING_LABELS[state.sort] || (data.searchMode === 'hybrid' ? '代码 + 仓库混合检索' : '仓库检索');
       els.modeBadge.classList.remove('hidden');
       els.resultSummary.textContent = buildResultSummaryText(data);
+
+      if (refresh) showToast('已刷新最新结果');
 
       if (!state.items.length) {
         els.results.replaceChildren();
@@ -635,6 +654,8 @@
     } catch (error) {
       if (seq !== state.searchSeq) return;
       state.isSearching = false;
+      els.refreshBtn.disabled = false;
+      els.refreshBtn.classList.remove('is-spinning');
       els.listLoading.classList.add('hidden');
       els.listRefreshBar.classList.add('hidden');
       els.results.classList.remove('is-refreshing');
@@ -2069,6 +2090,14 @@
     els.installedToggleBtn.setAttribute('aria-expanded', String(open));
   });
 
+  els.refreshBtn.addEventListener('click', () => {
+    if (state.isSearching) return;
+    void Promise.allSettled([
+      loadInstalledSkills(),
+      runSearch({ preserveExisting: true, refresh: true }),
+    ]);
+  });
+
   els.sortSelect.addEventListener('change', () => {
     const prevSort = state.sort;
     const prevPage = state.page;
@@ -2077,16 +2106,18 @@
     void runSearch({ preserveExisting: true, rollback: { sort: prevSort, page: prevPage } });
   });
 
-  els.retrySearchBtn.addEventListener('click', () => void runSearch());
+  els.retrySearchBtn.addEventListener('click', () => void runSearch({ refresh: true }));
   els.errorTokenBtn.addEventListener('click', openSettingsDialog);
   els.resetFilterBtn.addEventListener('click', () => {
     state.query = '';
     state.category = 'all';
+    state.sort = 'relevance';
     state.page = 1;
     els.searchInput.value = '';
+    els.sortSelect.value = 'relevance';
     els.clearBtn.classList.add('hidden');
     renderCategories(state.status?.categories || DEFAULT_CATEGORIES);
-    void runSearch();
+    void runSearch({ refresh: true });
   });
 
   els.prevPageBtn.addEventListener('click', () => {

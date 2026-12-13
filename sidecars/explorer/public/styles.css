@@ -1916,6 +1916,24 @@ details[open] > .tree-dir-label .tree-chevron {
 .search-form > .btn { height: 36px; }
 .list-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
 .list-meta { background: var(--ss-surface); border-bottom: 1px solid var(--ss-line); }
+.list-meta-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.refresh-btn {
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 1px solid var(--ss-line);
+  border-radius: var(--r-sm);
+  background: var(--ss-surface);
+  color: var(--ss-fg-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.refresh-btn:hover:not(:disabled) { background: var(--ss-hover); color: var(--ss-fg); }
+.refresh-btn:disabled { opacity: 0.55; cursor: default; }
+.refresh-btn.is-spinning .refresh-icon { animation: spin 0.75s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .refresh-btn.is-spinning .refresh-icon { animation: none; } }
 .sort-wrap { flex-shrink: 0; }
 .repo-row { padding-block: 13px; }
 .repo-name { font-family: var(--ss-font); font-size: 14px; }
