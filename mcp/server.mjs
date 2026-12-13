@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,7 +8,9 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 const uri = 'ui://skillsearch/explorer';
 const mimeType = 'text/html;profile=mcp-app';
 const resource = { uri, name: 'SkillSearch', mimeType };
+const uiOnly = new Set(['settings', 'update_config', 'update_install', 'ai_config']);
 const libraryFields = {
+  fullName: 'string', skillPath: 'string', path: 'string',
   owner: 'string', repo: 'string', skillFilePath: 'string', name: 'string', skillName: 'string',
   description: 'string', ref: 'string', commitSha: 'string', stars: 'integer',
 };
@@ -27,7 +30,7 @@ const definitions = [
   ['workspace_recommend', 'Suggest search queries for a workspace', { workspaceUris: 'array' }],
   ['installed_diff', 'Compare an installed skill with a GitHub file', {
     skillPath: 'string', workspaceUris: 'array', owner: 'string', repo: 'string', ref: 'string',
-    localPath: 'string', remotePath: 'string', skillFilePath: 'string', path: 'string',
+    localSkillPath: 'string', localPath: 'string', remotePath: 'string', skillFilePath: 'string', path: 'string',
   }, ['skillPath', 'owner', 'repo']],
   ['status', 'Read GitHub connection status', { verifyUser: 'boolean' }],
   ['search', 'Search GitHub for skills', { query: 'string', q: 'string', category: 'string', sort: 'string', page: 'integer', perPage: 'integer', noTranslate: 'boolean', refresh: 'boolean' }],
@@ -43,12 +46,13 @@ const definitions = [
   ['update_install', 'Install a SkillSearch release', { expectedVersion: 'string', repoOverride: 'string', repo: 'string' }],
   ['ai_status', 'Read AI summary and translation configuration status', {}],
   ['ai_config', 'Update AI summary and translation configuration', { provider: 'string', baseUrl: 'string', model: 'string', apiKey: 'string', clearKey: 'boolean', autoSummary: 'boolean' }],
-  ['ai_summarize', 'Generate a short Chinese AI summary for a SKILL.md', { owner: 'string', repo: 'string', path: 'string', ref: 'string', skillName: 'string', description: 'string', content: 'string' }],
+  ['ai_summarize', 'Generate a short Chinese AI summary for a SKILL.md', { frontmatter: 'object', summary: 'object', local: 'boolean', owner: 'string', repo: 'string', path: 'string', ref: 'string', skillName: 'string', description: 'string', content: 'string' }],
 ];
 const tools = definitions.map(([id, description, fields, required = []]) => ({
   name: 'skillsearch_' + id, description, inputSchema: { type: 'object', required,
-    properties: Object.fromEntries(Object.entries(fields).map(([key, type]) =>
+    properties: Object.fromEntries(Object.entries(uiOnly.has(id) ? { ...fields, _uiToken: 'string' } : fields).map(([key, type]) =>
       [key, type === 'array' ? { type, items: { type: 'string' } } : { type }])) },
+  ...(uiOnly.has(id) && { _meta: { ui: { visibility: ['app'] } } }),
   ...(id === 'open' && {
     title: 'SkillSearch',
     _meta: {
@@ -60,11 +64,13 @@ const tools = definitions.map(([id, description, fields, required = []]) => ({
 
 export function createMcpServer(options = {}) {
   const { actions, version } = createSkillSearchService({ ...options, standalone: false });
+  const uiToken = randomBytes(16).toString('hex');
   function buildAppHtml() {
     const ui = name => read('sidecars/explorer/public/' + name);
     const script = source => '<script>' + source.replace(/<\/script/gi, '<\\/script') + '</script>';
     return ui('index.html')
       .replace('<script src="/preload.js"></script>', () => script(read('mcp/bridge.js')
+        .replace("'__SKILLSEARCH_UI_TOKEN__'", JSON.stringify(uiToken))
         .replace("'__SKILLSEARCH_VERSION__'", () => JSON.stringify(version))))
       .replace('<link rel="stylesheet" href="/styles.css">', () => '<style>' + ui('styles.css') + '</style>')
       .replaceAll('/logo.svg', () => 'data:image/svg+xml;base64,' + Buffer.from(read('assets/logo.svg')).toString('base64'))
@@ -98,7 +104,16 @@ export function createMcpServer(options = {}) {
       case 'tools/call': {
         if (!tools.some(tool => tool.name === params.name)) return error(-32602, 'Unknown tool');
         try {
-          const payload = await handlers[params.name.slice('skillsearch_'.length)](params.arguments ?? {});
+          const action = params.name.slice('skillsearch_'.length);
+          if (uiOnly.has(action) && params.arguments?._uiToken !== uiToken) {
+            throw Object.assign(new Error('FORBIDDEN'), { status: 403, code: 'UI_ONLY_ACTION' });
+          }
+          const { _uiToken, ...args } = params.arguments ?? {};
+          if (action === 'update_install') {
+            delete args.repoOverride;
+            delete args.repo;
+          }
+          const payload = await handlers[action](args);
           return reply({ structuredContent: payload, content: [{ type: 'text', text: JSON.stringify(payload) }] });
         } catch (cause) {
           const payload = { error: cause.message, code: cause.code, status: cause.status || 500 };
@@ -122,7 +137,9 @@ function isDirectRun() {
 if (isDirectRun()) {
   const server = createMcpServer();
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    if (!line.trim()) continue;
+    if (line.trim()) void dispatch(line);
+  }
+  async function dispatch(line) {
     let msg, response;
     try {
       msg = JSON.parse(line);

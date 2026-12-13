@@ -376,8 +376,8 @@ test('supports trending day/week/month filters and manual cache-bypassing refres
       return apiResponse({
         total_count: 2,
         items: [
-          repo('org/low', { stargazers_count: 12 }),
-          repo(`org/hot-${runCount}`, { stargazers_count: 250 }),
+          repo('org/low', 12),
+          repo('org/zzz-hot-' + runCount, 250),
         ],
       });
     },
@@ -388,17 +388,17 @@ test('supports trending day/week/month filters and manual cache-bypassing refres
   assert.equal(queries[0].path, '/search/repositories');
   assert.equal(queries[0].sort, 'stars');
   assert.match(queries[0].q, /^topic:agent-skills created:>=\d{4}-\d{2}-\d{2}$/);
-  assert.equal(dayRes.items[0].repo, 'hot-1');
+  assert.equal(dayRes.items[0].repo, 'zzz-hot-1');
 
   // Cached second call should not hit fetchImpl
   const cachedRes = await client.searchSkills({ sort: 'trending-day', perPage: 5 });
   assert.equal(queries.length, 1);
-  assert.equal(cachedRes.items[0].repo, 'hot-1');
+  assert.equal(cachedRes.items[0].repo, 'zzz-hot-1');
 
   // Manual refresh bypasses session cache and fetches fresh results
   const freshRes = await client.searchSkills({ sort: 'trending-day', perPage: 5, refresh: true });
   assert.equal(queries.length, 2);
-  assert.equal(freshRes.items[0].repo, 'hot-2');
+  assert.equal(freshRes.items[0].repo, 'zzz-hot-2');
 
   // Weekly & monthly trending with keyword query
   await client.searchSkills({ query: 'react', sort: 'trending-week', perPage: 5 });
@@ -463,4 +463,9 @@ test('commit pins, API truncation, cached batch metadata and failed commit fallb
   assert.equal(commits, 1);
   assert.equal((await client.inspectRepo('org', 'app', { ref: 'bad', pinCommit: true })).commitSha, '');
   assert.equal((await client.readRepoFile('org', 'app', 'run.js')).signals[0].kind, 'network');
+});
+
+test('search rejects jumps larger than five pages', async () => {
+  const client = createGitHubClient({ env: {}, execGhImpl: noGh, fetchImpl: async () => assert.fail('unexpected fetch') });
+  await assert.rejects(client.searchSkills({ page: 6 }), { status: 400, code: 'PAGE_JUMP_TOO_LARGE' });
 });

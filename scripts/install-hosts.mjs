@@ -121,8 +121,16 @@ function copyBundle(sourceDir, targetDir) {
         try { chmodSync(p, 0o755); } catch {}
       }
     }
-    rmSync(targetDir, { recursive: true, force: true });
-    renameSync(tmpDir, targetDir);
+    const backup = targetDir + '.bak.' + randomUUID();
+    const existing = lstatSync(targetDir, { throwIfNoEntry: false });
+    if (existing) renameSync(targetDir, backup);
+    try {
+      renameSync(tmpDir, targetDir);
+    } catch (error) {
+      if (existing) renameSync(backup, targetDir);
+      throw error;
+    }
+    if (existing) rmSync(backup, { recursive: true, force: true });
   } catch (err) {
     rmSync(tmpDir, { recursive: true, force: true });
     throw err;

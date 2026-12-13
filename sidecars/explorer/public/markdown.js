@@ -238,13 +238,13 @@
         continue;
       }
 
-      const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+      const heading = /^(#{1,6})\s+(.*)$/.exec(line);
       if (heading) {
         const level = Math.min(4, heading[1].length);
         const el = document.createElement(`h${level}`);
         appendInline(el, heading[2].trim(), repoContext);
         el.id = 'md-h-' + headingIndex++;
-        if (Array.isArray(repoContext?.toc)) repoContext.toc.push({ id: el.id, level, text: el.textContent });
+        if (el.textContent.trim() && Array.isArray(repoContext?.toc)) repoContext.toc.push({ id: el.id, level, text: el.textContent });
         frag.appendChild(el);
         i++;
         continue;
@@ -354,6 +354,7 @@
         paraLines.push(lines[i].trim());
         i++;
       }
+      if (!paraLines.length) paraLines.push(lines[i++].trim());
       const p = document.createElement('p');
       appendInline(p, paraLines.join(' '), repoContext);
       frag.appendChild(p);

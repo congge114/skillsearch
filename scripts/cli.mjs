@@ -2,6 +2,7 @@
 import { createSkillSearchService } from '../lib/service.mjs';
 
 function parseArgs(argv) {
+  const BOOL_FLAGS = new Set(['help', 'json', 'raw', 'refresh', 'pin']);
   const positional = [];
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -9,7 +10,7 @@ function parseArgs(argv) {
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
       const next = argv[i + 1];
-      if (!next || next.startsWith('--')) {
+      if (BOOL_FLAGS.has(key) || !next || next.startsWith('--')) {
         flags[key] = true;
       } else {
         flags[key] = next;

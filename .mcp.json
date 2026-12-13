@@ -12,6 +12,15 @@
         "PATH",
         "GITHUB_TOKEN",
         "GH_TOKEN",
+        "CODEX_HOME",
+        "SKILLSEARCH_AI_PROVIDER",
+        "SKILLSEARCH_AI_BASE_URL",
+        "SKILLSEARCH_AI_MODEL",
+        "SKILLSEARCH_AI_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "GEMINI_API_KEY",
+        "ANTHROPIC_API_KEY",
         "SKILLSEARCH_UPDATE_REPO"
       ]
     }

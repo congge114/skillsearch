@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { createAiService } from '../lib/ai.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -136,13 +138,21 @@ test('update verifies the archive, swaps installs, and rolls back on a secondary
       write(destination, 'wrapper/lib/github.mjs', '');
       write(destination, 'wrapper/sidecars/explorer/main.mjs', '');
       if (!incomplete) {
-        for (const path of ['package.json', 'lib/service.mjs', 'scripts/cli.mjs', 'mcp/server.mjs', 'sidecars/explorer/sidecar.json',
+        for (const path of ['lib/ai.mjs', 'lib/frontmatter.mjs', 'lib/installed-skills.mjs', 'lib/query-translator.mjs',
+          'lib/token-store.mjs', 'lib/updater.mjs', 'mcp/bridge.js', 'skills/skillsearch/SKILL.md',
+          'package.json', 'lib/service.mjs', 'scripts/cli.mjs', 'mcp/server.mjs', 'sidecars/explorer/sidecar.json',
           'sidecars/explorer/public/index.html', 'sidecars/explorer/public/app.js',
           'sidecars/explorer/public/styles.css', 'sidecars/explorer/public/markdown.js', 'assets/logo.svg']) {
           write(destination, 'wrapper/' + path, '');
         }
       }
     } };
+  const dev = join(dir, 'dev');
+  mkdirSync(join(dev, '.git'), { recursive: true });
+  await assert.rejects(createUpdater({ ...options, targetDirs: [dev] }).installUpdate(), { code: 'GIT_DEV_INSTALL', status: 409 });
+  const unsigned = createUpdater({ ...options, fetchImpl: async () =>
+    Response.json({ tag_name: 'v2', assets: [asset('release.tar.gz')] }) });
+  await assert.rejects(unsigned.installUpdate(), { code: 'MISSING_CHECKSUM', status: 400 });
   const link = join(dir, 'link');
   symlinkSync(target, link);
   await assert.rejects(createUpdater({ ...options, targetDirs: [link] }).installUpdate(), { code: 'SYMLINK_DEV_INSTALL', status: 409 });
@@ -285,4 +295,93 @@ test('installed provenance, workspace recommendations and verified MCP diff', as
   assert.equal((await diff(home)).code, 'INSTALLED_SKILL_NOT_FOUND');
   assert.equal((await diff(skillPath)).added, 1);
   assert.equal(reads, 1);
+});
+
+test('AI keys stay scoped to provider and endpoint, including IPv6 loopback', async () => {
+  const settings = {};
+  let failure;
+  const ai = createAiService({
+    env: {}, tokenStore: { getSettings: () => settings, updateSettings: patch => Object.assign(settings, patch) },
+    fetchImpl: async () => { throw failure; },
+  });
+  ai.setAiConfig({ provider: 'openai', baseUrl: 'https://example.org/v1/', apiKey: 'test' });
+  ai.setAiConfig({ baseUrl: 'https://example.org/v1' });
+  assert.equal(settings.aiApiKey, 'test');
+  ai.setAiConfig({ baseUrl: 'http://[::1]:8080/v1', apiKey: ' ' });
+  assert.equal(settings.aiApiKey, '');
+  for (const name of ['TimeoutError', 'AbortError']) {
+    failure = Object.assign(new Error(), { name });
+    await assert.rejects(ai.testConnection(), { status: 504, code: 'AI_TIMEOUT' });
+  }
+  failure = new TypeError('network');
+  await assert.rejects(ai.testConnection(), { status: 502, code: 'AI_UNAVAILABLE' });
+  ai.setAiConfig({ apiKey: 'replacement' });
+  ai.setAiConfig({ provider: 'gemini' });
+  assert.equal(settings.aiApiKey, '');
+});
+
+test('MCP gates write tools and strips UI credentials and install overrides', async () => {
+  const server = createMcpServer({ aiService: { setAiConfig: args => args }, updater: { installUpdate: args => args } });
+  const token = server.buildAppHtml().match(/const uiToken = "([a-f0-9]{32})"/)[1];
+  for (const name of ['skillsearch_update_install', 'skillsearch_ai_config']) {
+    const call = args => server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    const denied = await call({});
+    assert.equal(denied.result.structuredContent.status, 403);
+    assert.equal(denied.result.structuredContent.code, 'UI_ONLY_ACTION');
+    const allowed = await call({ _uiToken: token, repoOverride: 'org/foo', repo: 'org/bar' });
+    assert.ok(!allowed.result.isError);
+    assert.ok(!('_uiToken' in allowed.result.structuredContent));
+    if (name === 'skillsearch_update_install') assert.equal(allowed.result.structuredContent.repoOverride, undefined);
+  }
+});
+
+const source = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+
+test('bridge unwraps early tool input once and cancels pending calls', async () => {
+  let receive, sent;
+  const window = {
+    parent: { postMessage: msg => { sent = msg; } },
+    addEventListener: (_, fn) => { receive = fn; }, dispatchEvent() {},
+  };
+  runInNewContext(source('mcp/bridge.js'), { window, document: { documentElement: {} },
+    URL, DOMException, CustomEvent: class {}, setTimeout, clearTimeout });
+  const send = data => receive({ source: window.parent, data: { jsonrpc: '2.0', ...data } });
+  send({ id: sent.id, result: {} });
+  send({ method: 'ui/notifications/tool-input', params: { arguments: { query: 'react' } } });
+  assert.equal(window.sidecar.consumeToolInput().query, 'react');
+  assert.equal(window.sidecar.consumeToolInput(), undefined);
+  const controller = new AbortController();
+  const request = window.sidecar.fetch('/api/ai/config', { signal: controller.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(request, { name: 'AbortError' });
+  assert.equal(sent.params.arguments._uiToken, '__SKILLSEARCH_UI_TOKEN__');
+});
+
+test('empty markdown heading terminates and stays out of the TOC', () => {
+  const node = () => ({ textContent: '', appendChild() {} });
+  const context = { window: {}, document: { createElement: node, createDocumentFragment: node }, toc: [] };
+  runInNewContext(source('sidecars/explorer/public/markdown.js') +
+    "\nwindow.SkillSearchMarkdown.renderMarkdownToFragment('# ', { toc });", context, { timeout: 1000 });
+  assert.equal(context.toc.length, 0);
+});
+
+test('CLI refresh flag preserves the positional query', () => {
+  const cli = source('scripts/cli.mjs');
+  const parse = runInNewContext('(' + cli.slice(cli.indexOf('function parseArgs'), cli.indexOf('function splitRepo')) + ')');
+  const { positional, flags } = parse(['search', '--refresh', 'react']);
+  assert.deepEqual([...positional], ['search', 'react']);
+  assert.equal(flags.refresh, true);
+});
+
+test('custom Codex home preserves valid source refs during inspection', async t => {
+  const home = temp(t);
+  const env = { HOME: home, CODEX_HOME: join(home, 'custom') };
+  const skillPath = join(env.CODEX_HOME, 'skills', 'demo');
+  write(skillPath, 'SKILL.md', '---\nname: demo\n---\n');
+  for (const ref of ['feature/demo', 'bad ref', 'a..b', 'x'.repeat(257)]) {
+    write(skillPath, '.skillsearch-source.json', JSON.stringify({ ref }));
+    const detail = await inspectInstalledSkill({ skillPath, env });
+    assert.equal(detail.sourceRef, ref === 'feature/demo' ? ref : '');
+  }
 });

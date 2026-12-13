@@ -356,7 +356,7 @@
     return name ? name + ' · 全局' : '全局';
   }
 
-  function matchInstalledSkill(repoFullName, candidateNames) {
+  function matchInstalledSkill(repoFullName, candidateNames, skillFilePath = '') {
     const key = repoFullName?.toLowerCase();
     const names = candidateNames.filter(Boolean).map(n => n.toLowerCase());
     const hits = [state.installed.byRepo?.[key]].flat().filter(Boolean);
@@ -364,9 +364,12 @@
     const confirmed = state.installed.skills.filter(skill =>
       hits.length && (String(skill.sourceRepo || '').toLowerCase() === key ||
         hits.some(h => (h.skillPath || h) === skill.skillPath)));
-    const local = confirmed.find(byName) || confirmed[0] ||
-      hits.find(h => h.skillPath) || state.installed.skills.find(byName);
-    if (hits.length) {
+    const match = skillFilePath
+      ? confirmed.find(skill => skill.sourceSkillPath?.toLowerCase() === skillFilePath.toLowerCase()) ||
+        confirmed.find(skill => !skill.sourceSkillPath && byName(skill))
+      : confirmed.find(byName) || confirmed[0] || hits.find(h => h.skillPath);
+    const local = match || state.installed.skills.find(byName);
+    if (match || (!skillFilePath && hits.length)) {
       const host = local || (typeof hits[0] === 'string' ? { host: hits[0] } : hits[0]);
       return { confirmed: true, local, label: '已安装 · ' + hostLabel(host) };
     }
@@ -1259,7 +1262,7 @@
   function currentMatch(detail) {
     const skill = getActiveSkill(detail);
     return !detail.local && matchInstalledSkill(detail.fullName,
-      [skill?.frontmatter?.name, skill?.dirName, detail.repo]);
+      [skill?.frontmatter?.name, skill?.dirName, detail.repo], skill?.skillFilePath);
   }
 
   function isScript(node) {
@@ -1391,7 +1394,7 @@
     const d = state.repoDetail;
     const seq = state.repoSeq;
     if (!d || d.local || metaSeq === seq) return;
-    const pending = (d.skills || []).filter(needsMeta);
+    const pending = (d.skills || []).filter(needsMeta).slice(0, 30);
     if (!pending.length) return;
     metaSeq = seq;
     try {
@@ -1457,7 +1460,7 @@
       name.textContent = displayName;
       top.appendChild(name);
 
-      const match = matchInstalledSkill(state.repoDetail?.fullName, [skill.frontmatter?.name, skill.dirName]);
+      const match = matchInstalledSkill(state.repoDetail?.fullName, [skill.frontmatter?.name, skill.dirName], skill?.skillFilePath);
       if (match) {
         const badge = document.createElement('span');
         badge.className = 'installed-badge';
@@ -2066,6 +2069,7 @@
 
     try {
       const res = await postJson('/api/ai/summarize', {
+        local: Boolean(detail.local),
         owner: detail.owner,
         repo: detail.repo,
         ref: detail.commitSha || detail.ref || detail.defaultBranch || '',
@@ -2177,7 +2181,7 @@
     if (info.restartRequired) {
       els.updateStatusText.textContent = `已安装 v${info.installedVersion || info.latestVersion}，请重新启用插件或重启客户端以生效。`;
     } else if (info.status === 'available' && info.latestVersion) {
-      els.updateStatusText.textContent = `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}）${info.installMode === 'symlink' ? ' · 当前为开发软链接模式，请使用 git pull 更新' : ''}`;
+      els.updateStatusText.textContent = `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}）${info.installMode === 'git' ? ' · 当前为 Git 开发仓库，请使用 git pull 更新' : info.installMode === 'symlink' ? ' · 当前为开发软链接模式，请使用 git pull 更新' : ''}`;
     } else if (info.status === 'up-to-date') {
       els.updateStatusText.textContent = `已是最新版本（v${info.currentVersion}）`;
     } else if (info.status === 'no-release') {
@@ -2206,7 +2210,7 @@
       els.updateNotesBox.classList.add('hidden');
     }
 
-    const canOneClick = Boolean(info.updateAvailable && !info.restartRequired && info.installMode !== 'symlink');
+    const canOneClick = Boolean(info.updateAvailable && !info.restartRequired && !['git', 'symlink'].includes(info.installMode));
     els.installUpdateBtn.classList.toggle('hidden', !canOneClick);
     if (canOneClick) {
       els.installUpdateBtn.textContent = `一键更新到 v${info.latestVersion}`;
@@ -2722,7 +2726,6 @@
     state.skillFilter = els.skillFilterInput.value;
     if (state.repoDetail?.skills) {
       renderSkillsSection(state.repoDetail.skills);
-      if (state.skillFilter.trim()) void loadSkillsMeta();
     }
   });
 
@@ -2781,8 +2784,8 @@
   els.checkUpdateBtn.addEventListener('click', () => void checkUpdates());
   els.installUpdateBtn.addEventListener('click', () => void installUpdate());
 
-  window.addEventListener('skillsearch:tool-input', event => {
-    const detail = event?.detail;
+  function applyToolInput(raw) {
+    const detail = raw?.arguments ?? raw;
     if (!detail || typeof detail !== 'object') return;
     if (typeof detail.category === 'string' && DEFAULT_CATEGORIES.some(c => c.id === detail.category)) {
       state.category = detail.category;
@@ -2796,14 +2799,15 @@
       renderLibrary();
       showDrawer(detail.view === 'installed' ? 'installed' : 'library');
     }
-    const raw = typeof detail.query === 'string' ? detail.query.trim() : '';
-    const direct = detail.owner && detail.repo ? parseDirectRepoInput(detail.owner + '/' + detail.repo) : parseDirectRepoInput(raw);
+    const queryText = typeof detail.query === 'string' ? detail.query.trim() : '';
+    const direct = detail.owner && detail.repo ? parseDirectRepoInput(detail.owner + '/' + detail.repo) : parseDirectRepoInput(queryText);
     if (direct) {
       void openRepo(direct.owner, direct.repo, detail.preferredPath || direct.preferredPath, detail.ref || direct.ref, direct.kind);
     } else if (typeof detail.query === 'string' || detail.category || detail.sort) {
-      triggerQuickSearch(typeof detail.query === 'string' ? raw : state.query);
+      triggerQuickSearch(typeof detail.query === 'string' ? queryText : state.query);
     }
-  });
+  }
+  window.addEventListener('skillsearch:tool-input', event => applyToolInput(event.detail));
 
   function navigateListByDelta(delta) {
     if (!state.items.length) return;
@@ -2913,6 +2917,7 @@
       const [owner, repo] = key.split('/');
       void openRepo(owner, repo);
     }
+    applyToolInput(window.sidecar?.consumeToolInput?.());
     await Promise.allSettled([loadStatus(), installed, loadUpdateStatus(), loadLibrary(), search]);
   }
 
